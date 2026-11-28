@@ -1,7 +1,7 @@
-# Entry files are plaintext JSON
+# 条目文件采用明文 JSON
 
-Entries leave the vault as a plaintext JSON entry file so a person can batch-edit them and import them again. An encrypted bundle would stay inside Stay Key's PIN, which does not serve that interchange. The file holds `version` and entries (`host`, `username`, `password`, `tags`) only. Import and export run while the vault is unlocked. Export warns that locking the vault does not encrypt the file. Import merges: an exact match is skipped, an entry whose host, username, and password are all empty is left out, anything else is appended, and entries absent from the file stay. An invalid file writes nothing.
+条目以明文 JSON 条目文件的形式离开保险库，以便用户批量编辑并再次导入。若使用加密包裹，解密仍依赖 Stay Key 的 PIN，无法满足这种交换需求。文件只包含 `version` 和条目（`host`、`username`、`password`、`tags`）。导入和导出只在保险库解锁时执行。导出会提示：锁定保险库不会加密该文件。导入采用合并方式：完全相同的条目会跳过；站点、用户名和密码均为空的条目会排除；其他条目全部追加；文件中没有的条目保持不变。无效文件不会写入任何内容。
 
-Considered options: an encrypted file only Stay Key can read; a CSV of the same fields.
+考虑过的方案：只有 Stay Key 能读取的加密文件；包含相同字段的 CSV 文件。
 
-Consequences: the chosen file is a copy of passwords outside the vault. The user picks where it is saved. A host is the site string already stored on the entry, not a URL parsed into a hostname. Import ignores a leading BOM and fields outside that shape, and treats a missing tags field as no tags. Export leaves out an entry whose host, username, and password are all empty, even when it has tags. Import skips that entry and still writes the other entries. A string of spaces is not empty. If the vault locks before that write finishes, a new entry file is removed and an existing entry file is restored to the bytes from before the write. A failed write restores those same bytes. Once lock has started, the import leaves the vault unchanged.
+后果：所选文件是保险库之外的密码副本，保存位置由用户决定。站点就是条目中已存储的网站字符串，而不是经解析后得到的主机名。导入会忽略开头的 BOM 和不符合该结构的字段，并将缺少的 `tags` 字段视为空标签。导出会排除站点、用户名和密码均为空的条目，即使该条目带有标签。导入会跳过此类条目，并继续写入其他条目。只含空格的字符串不视为空。若保险库在写入完成前被锁定，新条目文件会被删除，已有条目文件会恢复到写入前的字节内容。若写入失败，也会恢复到相同字节内容。一旦锁定流程开始，导入不会修改保险库。

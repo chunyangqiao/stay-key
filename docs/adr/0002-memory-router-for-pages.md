@@ -1,7 +1,7 @@
-# Pages live in a React Router memory history
+# 页面使用 React Router 内存历史记录
 
-Side-panel navigation is a React Router memory history. The session store keeps the vault, the unlocked key, and lock state. The panel has no shareable URL, and entry data is already in that store, so a memory history replaces the old `screen` switch without putting secrets in an address bar. TanStack Router would add typed loaders this panel does not use.
+侧边面板导航使用 React Router 内存历史记录。会话存储保存保险库、已解锁密钥和锁定状态。该面板没有可分享的 URL，而且条目数据已经保存在会话存储中，因此使用内存历史记录替代旧的 `screen` 切换，能够避免将秘密信息放入地址栏。TanStack Router 提供的类型化加载器是此面板不需要的功能。
 
-Three regions never share a back stack: first-time setup when no vault exists, unlock when a vault is locked, and home plus the settings pages that are reachable today after unlock. Lock, idle lock, and system-screen lock clear that history so Back cannot open an unlocked page. Creating and editing an entry stays inside home.
+以下三个区域不会共享后退栈：保险库不存在时的一次性初始化、保险库锁定时的解锁页面，以及解锁后可访问的主页和设置页面。手动锁定、空闲锁定和系统界面锁定都会清除该历史记录，确保无法通过“后退”重新打开解锁页面。创建和编辑条目的操作始终留在主页内。
 
-Consequences: route params must not carry passwords or the in-memory key. The unlinked general and shortcuts screens stay unrouted.
+后果：路由参数不得携带密码或内存中的密钥。未建立链接的“通用”和“快捷方式”界面保持不经过路由。

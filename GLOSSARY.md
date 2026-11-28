@@ -1,37 +1,37 @@
 # Stay Key
 
-Stay Key is a local password vault. It keeps website entries on this computer.
+Stay Key 是一款本地密码保险库。它将网站条目保存在这台电脑上。
 
-## Language
+## 术语
 
-**Vault**:
-The encrypted collection of entries kept on this computer. The interface calls this 保险库.
-_Avoid_: database, account
+**保险库（Vault）**：
+保存在这台电脑上的条目集合，已加密。界面称之为“保险库”。
+_避免使用_：数据库、账户
 
-**Entry**:
-One saved record in the vault: a host, an account, a password, and that entry's tags. The interface calls this 条目.
-_Avoid_: account (for the whole record), credential, login
+**条目（Entry）**：
+保险库中保存的一条记录，包含站点、账号、密码和该条目的标签。界面称之为“条目”。
+_避免使用_：账户（用于指代整条记录）、凭据、登录信息
 
-**Host**:
-The site string stored on an entry. The interface calls this 站点. Two hosts are the same only when those strings are the same.
-_Avoid_: domain, URL, hostname
+**站点（Host）**：
+条目中存储的网站字符串。界面称之为“站点”。只有两个字符串完全相同时，两个站点才相同。
+_避免使用_：域名、URL、主机名
 
-**Account**:
-The username stored on an entry. The interface calls this 账号.
-_Avoid_: entry, user
+**账号（Account）**：
+条目中存储的用户名。界面称之为“账号”。
+_避免使用_：条目、用户
 
-**Tag**:
-A label attached to an entry. The interface calls this 标签.
-_Avoid_: folder, group
+**标签（Tag）**：
+附加到条目上的标记。界面称之为“标签”。
+_避免使用_：文件夹、分组
 
-**Entry file**:
-A plaintext JSON document of entries. It has no PIN, no recovery question, and no vault settings.
-_Avoid_: backup, vault file
+**条目文件（Entry file）**：
+存放条目的明文 JSON 文档。它不包含 PIN、恢复问题或保险库设置。
+_避免使用_：备份、保险库文件
 
-**Export**:
-Writing the vault's entries out as an entry file. An entry whose host, account, and password are all empty is left out.
-_Avoid_: backup, sync
+**导出（Export）**：
+将保险库中的条目写入条目文件。若条目的站点、账号和密码均为空，则会被排除。
+_避免使用_：备份、同步
 
-**Import**:
-A merge of an entry file into the vault, written only after the user confirms it. An exact entry is skipped, an entry whose host, account, and password are all empty is left out, every other entry is added, and entries missing from the file stay.
-_Avoid_: restore, replace, sync
+**导入（Import）**：
+经用户确认后，将条目文件合并到保险库中。完全相同的条目会跳过；站点、账号和密码均为空的条目会排除；其他条目全部添加；文件中没有的条目保持不变。
+_避免使用_：恢复、替换、同步
