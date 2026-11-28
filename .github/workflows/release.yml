@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - beta
 
 permissions:
   contents: write
@@ -56,21 +55,6 @@ jobs:
             fi
           done
           echo "pending=${pending}" >> "$GITHUB_OUTPUT"
-
-      - name: Reject prerelease mode on main
-        if: steps.changesets.outputs.pending == 'true' && github.ref_name == 'main'
-        run: |
-          if [ -f .changeset/pre.json ]; then
-            echo "main cannot release while .changeset/pre.json is present. Exit prerelease mode before merging to main."
-            exit 1
-          fi
-
-      - name: Enter beta prerelease mode
-        if: steps.changesets.outputs.pending == 'true' && github.ref_name == 'beta'
-        run: |
-          if [ ! -f .changeset/pre.json ]; then
-            pnpm exec changeset pre enter beta
-          fi
 
       - name: Version packages
         if: steps.changesets.outputs.pending == 'true'
@@ -136,15 +120,7 @@ jobs:
             exit 1
           fi
           target="$(git rev-parse HEAD)"
-          if [ "${GITHUB_REF_NAME}" = "beta" ]; then
-            gh release create "v${version}" "$archive" \
-              --title "v${version}" \
-              --notes-file "$notes" \
-              --target "$target" \
-              --prerelease
-          else
-            gh release create "v${version}" "$archive" \
-              --title "v${version}" \
-              --notes-file "$notes" \
-              --target "$target"
-          fi
+          gh release create "v${version}" "$archive" \
+            --title "v${version}" \
+            --notes-file "$notes" \
+            --target "$target"
