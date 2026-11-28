@@ -9,11 +9,11 @@
   
 ## Linting and formatting  
   
-- After making code changes, run `pnpm exec oxlint --fix src tests`, then run `pnpm exec oxfmt src tests`.  
-- Before finishing, run `pnpm exec oxlint --deny-warnings --format=agent src tests`.  
-- `pnpm lint` checks `src/` and `tests/` with `oxlint` and `oxfmt --check`. `pnpm lint:fix` runs `oxlint --fix src tests` and `oxfmt --write src tests`.  
-- `pnpm fmt` runs `oxfmt --write src tests`. `pnpm fmt:check` runs `oxfmt --check src tests`.  
-- The pre-commit hook runs `pnpm exec lint-staged`, which applies `oxlint --fix` and `oxfmt --write` to staged files under `src/` and `tests/`.  
+- After making code changes, run `pnpm lint:fix` at the repo root (or `pnpm --filter <package> lint:fix`), which runs `oxlint --fix src tests` and `oxfmt --write src tests` in each package.  
+- Before finishing, run `pnpm exec oxlint --deny-warnings --format=agent src tests` inside each changed package directory, plus `pnpm typecheck`.  
+- Root scripts `dev`, `build`, `typecheck`, `lint`, `lint:fix`, `fmt`, `fmt:check`, and `test` run recursively with `pnpm -r` (`dev` filters to `@stay-key/extension`). Each package defines the same script names, and `pnpm lint` checks its `src/` and `tests/` with `oxlint` and `oxfmt --check`.  
+- `pnpm fmt` runs `oxfmt --write src tests` in each package. `pnpm fmt:check` runs `oxfmt --check src tests`.  
+- The pre-commit hook runs `pnpm exec lint-staged`, which applies `oxlint --fix` and `oxfmt --write` to staged files under `{apps,packages}/*/src` and `{apps,packages}/*/tests`.  
   
 ## Environment Requirements  
   
@@ -22,13 +22,13 @@
   
 ## Project Map
 
-Stay Key is a Manifest V3 Chrome extension. Vite and CRXJS build these contexts:
+Stay Key is a pnpm workspace (`pnpm-workspace.yaml`: root, `apps/*`, `packages/*`; no Turborepo or Nx). The root `stay-key` package is the product version anchor: Changesets keeps it and `@stay-key/extension` in one `fixed` group. `apps/extension` is the Manifest V3 Chrome extension; `manifest.config.ts`, `vite.config.ts`, `vitest.config.ts`, `public/`, `src/`, and `tests/` live there. The paths below are relative to `apps/extension`. Vite and CRXJS build these contexts:
 
 - `src/sidepanel` is the side panel for managing vault entries.
 - `src/background` is the service worker for session and messaging.
 - `src/index.css` is the shared Tailwind CSS entry imported by UI contexts.
 - `src/shared` holds modules used by more than one context. It is grouped into `crypto`, `session`, `vault`, `entries`, `chrome`, `settings`, and `onboarding`. `constants`, `bytes`, `error-message`, and `utils` stay at the `src/shared` root.
-- `tests/` at the repo root holds every Vitest file. Name a file `*.test.ts` and import the module under test with a relative path into `src/`. Vite does not bundle `tests/`.
+- `tests/` holds every Vitest file. Name a file `*.test.ts` and import the module under test with a relative path into `src/`. Vite does not bundle `tests/`.
 
 Sidepanel does not import `src/background`. Put a module that more than one context imports in `src/shared`. Files under `src/` prefer the `@/` alias for project imports.
 

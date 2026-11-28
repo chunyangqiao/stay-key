@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/icon128.png" alt="Stay Key" width="96" />
+  <img src="apps/extension/public/icon128.png" alt="Stay Key" width="96" />
 </p>
 
 # Stay Key
@@ -39,15 +39,15 @@ pnpm install
 pnpm dev
 ```
 
-Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select `dist/`. Open Stay Key from the toolbar icon, or press `Ctrl+Shift+Y` (`Command+Shift+Y` on macOS).
+Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked**, and select `apps/extension/dist/`. Open Stay Key from the toolbar icon, or press `Ctrl+Shift+Y` (`Command+Shift+Y` on macOS).
 
 ```bash
 pnpm build
 ```
 
-The production build is written to `dist/`, and a zip archive is written to `release/`.
+The production build is written to `apps/extension/dist/`, and a zip archive is written to `release/`.
 
-`pnpm lint` checks `src/`. `pnpm fmt` formats it.
+`pnpm lint` checks `src/` and `tests/` in every workspace package. `pnpm fmt` formats them. `pnpm dev` starts the extension dev server.
 
 ## Not yet
 

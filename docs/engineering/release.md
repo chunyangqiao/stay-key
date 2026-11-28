@@ -1,6 +1,8 @@
 # Release
 
-`main` publishes the stable extension. The package stays private, so the release is the GitHub Release and its zip, not an npm publish.
+`main` publishes the stable extension. The packages stay private, so the release is the GitHub Release and its zip, not an npm publish.
+
+The repo is a pnpm workspace. The root `stay-key` package owns the product version and the root `CHANGELOG.md`; `apps/extension` (`@stay-key/extension`) is in the same `fixed` group in `.changeset/config.json`, so both always carry one version. Write changesets against `"stay-key"`.
 
 `.github/workflows/release.yml` is the source of truth for the job. This document is the contract around that job.
 
@@ -10,19 +12,19 @@ Publish from a push to `main`.
 
 A release runs when a changeset markdown file other than `README.md` sits directly in `.changeset/`. Add that file on the feature branch with `pnpm exec changeset`, and merge it with the change. A push with no pending changeset succeeds and leaves the Release list unchanged. The baseline `0.1.0` is not a GitHub Release.
 
-`changeset version` on the release branch writes the new version into `package.json` and `CHANGELOG.md`. Leave that bump to CI.
+`changeset version` on the release branch writes the new version into the root and `apps/*` `package.json` files and the root `CHANGELOG.md`. Leave that bump to CI.
 
 ## What CI publishes
 
-The workflow checks out the branch tip, runs `changeset version`, then `pnpm build`. The zip is `release/stay-key-<version>.zip`, and that directory stays untracked. CI commits the version bump as `chore: version packages`, fast-forwards it to the same branch, then creates GitHub Release `v<version>` with the zip. The release notes are the new `CHANGELOG.md` section.
+The workflow checks out the branch tip, runs `changeset version`, then `pnpm build`. `pnpm build` runs in every workspace package. The extension build writes the zip to `release/stay-key-<version>.zip` at the repo root, and that directory stays untracked. CI commits the version bump as `chore: version packages`, fast-forwards it to the same branch, then creates GitHub Release `v<version>` with the zip. The release notes are the new `CHANGELOG.md` section.
 
 Use the subject `chore: version packages` only for that CI commit. When that commit is already on the branch and its Release is missing, the workflow builds and publishes that version instead of bumping again.
 
-Keep `privatePackages.version` in `.changeset/config.json` set to `true`. With it off, changesets skips versioning this private package.
+Keep `privatePackages.version` in `.changeset/config.json` set to `true`. With it off, changesets skips versioning the private packages.
 
 ## Chrome manifest version
 
-Chrome accepts one to four dot-separated integers in `version`, and each integer is from 0 through 65536. `manifest.config.ts` stores the changesets version in `version_name` and derives `version` from it:
+Chrome accepts one to four dot-separated integers in `version`, and each integer is from 0 through 65536. `apps/extension/manifest.config.ts` stores the changesets version in `version_name` and derives `version` from it:
 
 - `0.1.1` stays `0.1.1`.
 

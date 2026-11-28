@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/icon128.png" alt="Stay Key" width="96" />
+  <img src="apps/extension/public/icon128.png" alt="Stay Key" width="96" />
 </p>
 
 # Stay Key
@@ -39,15 +39,15 @@ pnpm install
 pnpm dev
 ```
 
-打开 `chrome://extensions`，开启**开发者模式**，点击**加载已解压的扩展程序**，选择 `dist/`。点击工具栏图标打开 Stay Key，或按 `Ctrl+Shift+Y`（macOS 为 `Command+Shift+Y`）。
+打开 `chrome://extensions`，开启**开发者模式**，点击**加载已解压的扩展程序**，选择 `apps/extension/dist/`。点击工具栏图标打开 Stay Key，或按 `Ctrl+Shift+Y`（macOS 为 `Command+Shift+Y`）。
 
 ```bash
 pnpm build
 ```
 
-生产构建输出到 `dist/`，压缩包输出到 `release/`。
+生产构建输出到 `apps/extension/dist/`，压缩包输出到 `release/`。
 
-`pnpm lint` 检查 `src/`，`pnpm fmt` 格式化 `src/`。
+`pnpm lint` 检查每个 workspace 包的 `src/` 和 `tests/`，`pnpm fmt` 格式化它们。`pnpm dev` 启动扩展开发服务。
 
 ## 尚未实现
 
