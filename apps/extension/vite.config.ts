@@ -17,7 +17,10 @@ export default defineConfig({
     react(),
     tailwindcss(),
     crx({ manifest }),
-    zip({ outDir: "release", outFileName: `stay-key-${pkg.version}.zip` }),
+    zip({
+      outDir: path.resolve(rootDir, "../../release"),
+      outFileName: `stay-key-${pkg.version}.zip`,
+    }),
   ],
   resolve: {
     alias: {
