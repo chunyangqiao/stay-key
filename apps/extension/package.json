@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "typecheck": "tsc -b",
-    "lint": "oxlint src tests && oxfmt --check src tests",
+    "lint": "oxlint --deny-warnings src tests && oxfmt --check src tests",
     "lint:fix": "oxlint --fix src tests && oxfmt --write src tests",
     "fmt": "oxfmt --write src tests",
     "fmt:check": "oxfmt --check src tests",

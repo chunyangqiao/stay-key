@@ -13,13 +13,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("keeps only the DEK and activity in session storage and invalidates the panel on a background OS lock", async () => {
+type StorageChanges = Record<string, chrome.storage.StorageChange>;
+type IdleState = "active" | "idle" | "locked";
+
+function installChrome() {
   let local: Record<string, unknown> = {};
   const session: Record<string, unknown> = {};
-  const storageListeners = new Set<
-    (changes: Record<string, chrome.storage.StorageChange>) => void
-  >();
-  const idleListeners = new Set<(state: "active" | "idle" | "locked") => void>();
+  const pendingChanges: StorageChanges[] = [];
+  const storageListeners = new Set<(changes: StorageChanges) => void>();
+  const idleListeners = new Set<(state: IdleState) => void>();
   vi.stubGlobal("chrome", {
     storage: {
       local: {
@@ -30,12 +32,19 @@ it("keeps only the DEK and activity in session storage and invalidates the panel
       },
       session: {
         get: async () => ({ ...session }),
-        set: async (items: Record<string, unknown>) => Object.assign(session, items),
+        set: async (items: Record<string, unknown>) => {
+          const changes: StorageChanges = {};
+          for (const [key, newValue] of Object.entries(items)) {
+            changes[key] = { oldValue: session[key], newValue };
+            session[key] = newValue;
+          }
+          pendingChanges.push(changes);
+        },
         remove: async (key: string) => {
           const oldValue = session[key];
-          delete session[key];
-          for (const listener of storageListeners) {
-            listener({ [key]: { oldValue } });
+          if (oldValue !== undefined) {
+            pendingChanges.push({ [key]: { oldValue } });
+            delete session[key];
           }
         },
         onChanged: {
@@ -51,15 +60,51 @@ it("keeps only the DEK and activity in session storage and invalidates the panel
       },
     },
   });
+
+  const locks = new Map<string, Promise<void>>();
   vi.stubGlobal("navigator", {
-    locks: { request: async (_name: string, action: () => Promise<unknown>) => action() },
+    locks: {
+      request<T>(name: string, action: () => Promise<T>): Promise<T> {
+        const result = (locks.get(name) ?? Promise.resolve()).then(action);
+        locks.set(
+          name,
+          result.then(
+            () => undefined,
+            () => undefined,
+          ),
+        );
+        return result;
+      },
+    },
   });
 
-  const panel = createVaultSession(chromeSessionStorage, readPersistedVault, () => 10_000);
-  const background = createVaultSession(chromeSessionStorage, readPersistedVault, () => 10_000);
-  const stopWatchingRemoval = watchChromeSessionRemoval(panel.observeRemoval);
+  return {
+    session,
+    local: () => local,
+    emitIdleState(state: IdleState) {
+      for (const listener of idleListeners) {
+        listener(state);
+      }
+    },
+    flushStorageChanges() {
+      for (const changes of pendingChanges.splice(0)) {
+        for (const listener of storageListeners) {
+          listener(changes);
+        }
+      }
+    },
+  };
+}
+
+async function setupSession() {
+  const browser = installChrome();
+  let time = 10_000;
+  const now = () => time;
+  const panel = createVaultSession(chromeSessionStorage, readPersistedVault, now);
+  const background = createVaultSession(chromeSessionStorage, readPersistedVault, now);
+  watchChromeSessionRemoval(panel.observeRemoval);
   let locking: Promise<void> | undefined;
-  const stopWatchingSystemLock = watchChromeSystemLock(() => {
+  watchChromeSystemLock(() => {
     locking = background.lock();
   });
   const { dek, vault } = await createVault({
@@ -67,10 +112,26 @@ it("keeps only the DEK and activity in session storage and invalidates the panel
     recoveryQuestion: "First pet",
     recoveryAnswer: "Mochi the cat",
   });
+  const unlocked = { dek, vault, payload: { entries: [] } };
   const stamp = panel.stamp();
-  await panel.setUnlockedSession({ dek, vault, payload: { entries: [] } }, stamp);
+  await panel.setUnlockedSession(unlocked, stamp);
+  browser.flushStorageChanges();
 
-  expect(session).toEqual({
+  return {
+    browser,
+    panel,
+    stamp,
+    locking: () => locking,
+    unlockAgain() {
+      time += 1;
+      return panel.setUnlockedSession(unlocked, panel.stamp());
+    },
+  };
+}
+
+it("keeps only the DEK and activity in session storage and invalidates the panel when the OS lock notification arrives", async () => {
+  const { browser, panel, stamp, locking } = await setupSession();
+  expect(browser.session).toEqual({
     "stay-key.unlocked-session": {
       dekRaw: expect.any(String),
       lastActivityAt: 10_000,
@@ -81,22 +142,56 @@ it("keeps only the DEK and activity in session storage and invalidates the panel
   if (!record) {
     throw new Error("expected an unlocked session in Chrome session storage");
   }
-  expect(JSON.stringify(local)).not.toContain(record.dekRaw);
+  expect(JSON.stringify(browser.local())).not.toContain(record.dekRaw);
 
-  for (const listener of idleListeners) {
-    listener("idle");
-  }
-  expect(locking).toBeUndefined();
+  browser.emitIdleState("idle");
+  expect(locking()).toBeUndefined();
   expect(panel.isCurrent(stamp)).toBe(true);
 
-  for (const listener of idleListeners) {
-    listener("locked");
-  }
-  expect(locking).toBeDefined();
-  await locking;
-  expect(session).toEqual({});
+  browser.emitIdleState("locked");
+  await expect(locking()).resolves.toBeUndefined();
+  expect(browser.session).toEqual({});
+  expect(panel.isCurrent(stamp)).toBe(true);
+
+  browser.flushStorageChanges();
   expect(panel.getState()).toMatchObject({ unlocked: false, dek: undefined, payload: undefined });
   expect(panel.isCurrent(stamp)).toBe(false);
-  stopWatchingSystemLock();
-  stopWatchingRemoval();
+});
+
+it("denies operations queued behind a background lock before storage notifies the panel", async () => {
+  const { browser, panel, stamp, locking } = await setupSession();
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const holding = chromeSessionStorage.runExclusive(() => held);
+  browser.emitIdleState("locked");
+  const lock = locking();
+
+  const useVault = vi.fn(async () => true);
+  const operation = panel.runUnlocked(stamp, useVault);
+  try {
+    expect(await chromeSessionStorage.read()).toBeDefined();
+  } finally {
+    release();
+  }
+  await holding;
+  await expect(lock).resolves.toBeUndefined();
+  expect(browser.session).toEqual({});
+  expect(await operation).toBeUndefined();
+  expect(useVault).not.toHaveBeenCalled();
+  expect(panel.getState()).toMatchObject({ unlocked: false, dek: undefined, payload: undefined });
+});
+
+it("does not invalidate a new unlock when an earlier removal notification is finally delivered", async () => {
+  const { browser, panel, unlockAgain } = await setupSession();
+  await panel.lock();
+  expect(browser.session).toEqual({});
+
+  const newStamp = panel.stamp();
+  expect(await unlockAgain()).toBe(true);
+  browser.flushStorageChanges();
+
+  expect(panel.isCurrent(newStamp)).toBe(true);
+  expect(await panel.runUnlocked(newStamp, async () => "authorized")).toBe("authorized");
 });
