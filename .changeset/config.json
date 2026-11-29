@@ -8,7 +8,8 @@
       "@stay-key/core",
       "@stay-key/ui",
       "@stay-key/assets",
-      "@stay-key/extension"
+      "@stay-key/extension",
+      "@stay-key/desktop"
     ]
   ],
   "linked": [],

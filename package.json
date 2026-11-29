@@ -5,6 +5,7 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/check-node-version.mjs && pnpm --filter @stay-key/extension dev",
+    "dev:desktop": "node scripts/check-node-version.mjs && pnpm --filter @stay-key/desktop dev",
     "build": "node scripts/check-node-version.mjs && pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
@@ -30,7 +31,7 @@
   "license": "MIT",
   "packageManager": "pnpm@12.15.0",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=22.13.0"
   },
   "type": "module",
   "devDependencies": {
