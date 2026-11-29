@@ -25,6 +25,7 @@ const onboarding = {
 let userDataDir: string;
 
 beforeEach(async () => {
+  // jsdom's crypto lacks subtle; the real host needs Node's webcrypto.
   vi.stubGlobal("crypto", webcrypto);
   userDataDir = await mkdtemp(path.join(tmpdir(), "stay-key-workflow-"));
 });
@@ -67,6 +68,7 @@ async function unlockedApp() {
     vaultStorage: createFileVaultStorage(path.join(userDataDir, "vault.json")),
     sessionStorage: createMemorySessionStorage(),
   });
+  // create-vault alone leaves hydrated false; the app hydrates before any vault operation.
   await host.handle({ type: "hydrate" });
   const created = await host.handle({ type: "create-vault", input: onboarding });
   if (!created.ok) {
