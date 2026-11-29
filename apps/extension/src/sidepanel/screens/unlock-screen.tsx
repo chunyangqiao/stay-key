@@ -3,7 +3,7 @@ import * as React from "react";
 import { useNavigate } from "react-router";
 
 import { Button } from "@/components/ui/button";
-import { isValidMasterPin } from "@/shared/constants";
+import { isValidMasterPin } from "@stay-key/core";
 import { useSessionStore } from "@/shared/session/session-store";
 import { unlockWithMasterPassword } from "@/shared/vault/vault";
 import { MasterPinOtp } from "../components/master-pin-otp";

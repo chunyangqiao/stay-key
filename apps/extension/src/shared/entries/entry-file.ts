@@ -1,4 +1,4 @@
-import type { VaultEntry } from "../vault/vault-types";
+import type { VaultEntry } from "@stay-key/core";
 
 export const ENTRY_FILE_NAME = "stay-key-entries.json";
 const ENTRY_FILE_VERSION = 1;

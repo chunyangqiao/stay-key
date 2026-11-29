@@ -40,7 +40,7 @@ import {
   DEFAULT_CLIPBOARD_CLEAR_MS,
   DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
   DEFAULT_LIST_MASK_ENABLED,
-} from "@/shared/constants";
+} from "@stay-key/core";
 import { createEntryId, parseTags, searchEntries } from "@/shared/entries/entries";
 import { filterEntriesForHost, hostsMatch } from "@/shared/entries/host-match";
 import { maskAccount } from "@/shared/entries/mask";
@@ -51,7 +51,7 @@ import { panelPaths } from "../paths";
 import { EntryTags } from "../components/entry-tags";
 import { Screen, ScreenBody, ScreenFooter } from "../components/screen";
 
-import type { VaultEntry } from "@/shared/vault/vault-types";
+import type { VaultEntry } from "@stay-key/core";
 
 type EditorMode = { kind: "closed" } | { kind: "create" } | { kind: "edit"; entry: VaultEntry };
 

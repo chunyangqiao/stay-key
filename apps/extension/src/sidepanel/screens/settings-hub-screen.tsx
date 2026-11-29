@@ -10,7 +10,7 @@ import {
   DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
   DEFAULT_IDLE_LOCK_MS,
   DEFAULT_LIST_MASK_ENABLED,
-} from "@/shared/constants";
+} from "@stay-key/core";
 import { idleLockOptionsMs } from "@/shared/settings/settings-options";
 import { useSessionStore } from "@/shared/session/session-store";
 import { updateVaultSettings } from "@/shared/vault/vault";

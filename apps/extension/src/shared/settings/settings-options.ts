@@ -1,4 +1,4 @@
-import { DEFAULT_CLIPBOARD_CLEAR_MS, DEFAULT_IDLE_LOCK_MS } from "../constants";
+import { DEFAULT_CLIPBOARD_CLEAR_MS, DEFAULT_IDLE_LOCK_MS } from "@stay-key/core";
 
 export const idleLockOptionsMs = [
   { value: 1 * 60 * 1000, label: "1 分钟" },

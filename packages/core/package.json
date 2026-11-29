@@ -1,0 +1,28 @@
+{
+  "name": "@stay-key/core",
+  "version": "0.2.0",
+  "description": "Platform-independent vault format, encryption, and vault operations for Stay Key",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "oxlint src tests && oxfmt --check src tests",
+    "lint:fix": "oxlint --fix src tests && oxfmt --write src tests",
+    "fmt": "oxfmt --write src tests",
+    "fmt:check": "oxfmt --check src tests",
+    "test": "vitest run"
+  },
+  "author": "Joe <chunyangqiao91@gmail.com>",
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.5"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

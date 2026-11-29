@@ -1,6 +1,3 @@
-import { AES_KEY_BITS } from "../constants";
-import { fromBase64, toBase64 } from "../bytes";
-
 const SESSION_KEY = "stay-key.unlocked-session";
 
 export type UnlockedSessionRecord = {
@@ -31,19 +28,4 @@ export async function touchUnlockedSessionActivity(at = Date.now()): Promise<voi
     return;
   }
   await writeUnlockedSession({ ...existing, lastActivityAt: at });
-}
-
-export async function exportDekRaw(dek: CryptoKey): Promise<string> {
-  const raw = new Uint8Array(await crypto.subtle.exportKey("raw", dek));
-  return toBase64(raw);
-}
-
-export async function importDekRaw(dekRaw: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
-    "raw",
-    fromBase64(dekRaw).buffer as ArrayBuffer,
-    { name: "AES-GCM", length: AES_KEY_BITS },
-    false,
-    ["encrypt", "decrypt"],
-  );
 }

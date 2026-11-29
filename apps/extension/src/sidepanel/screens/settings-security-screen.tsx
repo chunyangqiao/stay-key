@@ -1,7 +1,7 @@
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
-import { DEFAULT_IDLE_LOCK_MS } from "@/shared/constants";
+import { DEFAULT_IDLE_LOCK_MS } from "@stay-key/core";
 import { idleLockOptionsMs } from "@/shared/settings/settings-options";
 import { useSessionStore } from "@/shared/session/session-store";
 import { updateVaultSettings } from "@/shared/vault/vault";

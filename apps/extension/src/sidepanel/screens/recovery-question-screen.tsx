@@ -8,7 +8,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { RECOVERY_ANSWER_MIN_LENGTH } from "@/shared/constants";
+import { RECOVERY_ANSWER_MIN_LENGTH } from "@stay-key/core";
 import { getErrorMessage } from "@/shared/error-message";
 import {
   clearPendingMasterPassword,

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { isValidMasterPin } from "@/shared/constants";
+import { isValidMasterPin } from "@stay-key/core";
 import { getErrorMessage } from "@/shared/error-message";
 import { useSessionStore } from "@/shared/session/session-store";
 import { resetMasterPassword } from "@/shared/vault/vault";

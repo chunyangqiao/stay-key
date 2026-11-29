@@ -1,10 +1,10 @@
+import { generateDek } from "@stay-key/core";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { generateDek } from "../src/shared/crypto/crypto";
 import { saveVaultPayload } from "../src/shared/vault/vault";
 import { readPersistedVault, writePersistedVault } from "../src/shared/vault/vault-storage";
 
-import type { PersistedVault } from "../src/shared/vault/vault-types";
+import type { PersistedVault } from "@stay-key/core";
 
 function savedVault(): PersistedVault {
   return {
