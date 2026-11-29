@@ -1,4 +1,4 @@
-import { DEFAULT_IDLE_LOCK_MS } from "@/shared/constants";
+import { DEFAULT_IDLE_LOCK_MS } from "@stay-key/core";
 import { clearUnlockedSession, readUnlockedSession } from "@/shared/session/session-persistence";
 import { readPersistedVault } from "@/shared/vault/vault-storage";
 

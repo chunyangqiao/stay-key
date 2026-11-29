@@ -22,6 +22,7 @@ web-ext-artifacts/
 *.key
 *.kdbx
 vault/
+!apps/extension/src/shared/vault/
 *.vault
 
 # Logs

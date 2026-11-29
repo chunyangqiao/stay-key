@@ -1,5 +1,5 @@
-import { AES_KEY_BITS, IV_BYTE_LENGTH, PBKDF2_ITERATIONS, SALT_BYTE_LENGTH } from "../constants";
-import { randomBytes } from "../bytes";
+import { fromBase64, randomBytes, toBase64 } from "./bytes";
+import { AES_KEY_BITS, IV_BYTE_LENGTH, PBKDF2_ITERATIONS, SALT_BYTE_LENGTH } from "./constants";
 
 export async function deriveAesKey(secret: string, salt: Uint8Array): Promise<CryptoKey> {
   const baseKey = await crypto.subtle.importKey(
@@ -85,6 +85,21 @@ export async function unwrapDek(
     { name: "AES-GCM", iv: iv.buffer as ArrayBuffer },
     { name: "AES-GCM", length: AES_KEY_BITS },
     true,
+    ["encrypt", "decrypt"],
+  );
+}
+
+export async function exportDekRaw(dek: CryptoKey): Promise<string> {
+  const raw = new Uint8Array(await crypto.subtle.exportKey("raw", dek));
+  return toBase64(raw);
+}
+
+export async function importDekRaw(dekRaw: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    "raw",
+    fromBase64(dekRaw).buffer as ArrayBuffer,
+    { name: "AES-GCM", length: AES_KEY_BITS },
+    false,
     ["encrypt", "decrypt"],
   );
 }

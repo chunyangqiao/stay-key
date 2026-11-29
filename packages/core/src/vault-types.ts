@@ -25,6 +25,13 @@ export type VaultPayload = {
   entries: VaultEntry[];
 };
 
+/** Where the encrypted vault is persisted; each client supplies its own adapter. */
+export type VaultStorage = {
+  read: () => Promise<PersistedVault | undefined>;
+  write: (vault: PersistedVault) => Promise<void>;
+  clear: () => Promise<void>;
+};
+
 export type PersistedVault = {
   version: 1;
   masterSalt: string;
@@ -34,8 +41,8 @@ export type PersistedVault = {
   wrappedDekByRecovery: CipherBlob;
   payload: CipherBlob;
   masterFailCount: number;
-  masterCooldownUntil: number | undefined;
+  masterCooldownUntil?: number | undefined;
   recoveryFailCount: number;
-  recoveryCooldownUntil: number | undefined;
+  recoveryCooldownUntil?: number | undefined;
   settings: VaultSettings;
 };

@@ -1,7 +1,7 @@
 import * as React from "react";
 
 import { cn } from "@/shared/utils";
-import { MASTER_PIN_LENGTH, sanitizeMasterPinInput } from "@/shared/constants";
+import { MASTER_PIN_LENGTH, sanitizeMasterPinInput } from "@stay-key/core";
 
 export type MasterPinOtpProps = {
   id?: string;

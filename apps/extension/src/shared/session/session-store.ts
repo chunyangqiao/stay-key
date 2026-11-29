@@ -1,16 +1,15 @@
+import { exportDekRaw, importDekRaw } from "@stay-key/core";
 import { create } from "zustand";
 
 import {
   clearUnlockedSession,
-  exportDekRaw,
-  importDekRaw,
   readUnlockedSession,
   writeUnlockedSession,
 } from "./session-persistence";
 import { readPersistedVault } from "../vault/vault-storage";
 import { loadVaultPayload, vaultExists } from "../vault/vault";
 
-import type { PersistedVault, VaultPayload } from "../vault/vault-types";
+import type { PersistedVault, VaultPayload } from "@stay-key/core";
 
 type SessionStore = {
   hydrated: boolean;

@@ -22,12 +22,12 @@
   
 ## Project Map
 
-Stay Key is a pnpm workspace (`pnpm-workspace.yaml`: root, `apps/*`, `packages/*`; no Turborepo or Nx). The root `stay-key` package is the product version anchor: Changesets keeps it and `@stay-key/extension` in one `fixed` group. `apps/extension` is the Manifest V3 Chrome extension; `manifest.config.ts`, `vite.config.ts`, `vitest.config.ts`, `public/`, `src/`, and `tests/` live there. The paths below are relative to `apps/extension`. Vite and CRXJS build these contexts:
+Stay Key is a pnpm workspace (`pnpm-workspace.yaml`: root, `apps/*`, `packages/*`; no Turborepo or Nx). The root `stay-key` package is the product version anchor: Changesets keeps it, `@stay-key/core`, and `@stay-key/extension` in one `fixed` group. `packages/core` (`@stay-key/core`) holds the platform-independent vault v1 schema, constants, AES-GCM/PIN crypto, and `createVaultService(storage)`; it must not import Chrome, DOM, or Electron APIs, and clients inject a `VaultStorage` adapter. `apps/extension` is the Manifest V3 Chrome extension; `manifest.config.ts`, `vite.config.ts`, `vitest.config.ts`, `public/`, `src/`, and `tests/` live there. The paths below are relative to `apps/extension`. Vite and CRXJS build these contexts:
 
 - `src/sidepanel` is the side panel for managing vault entries.
 - `src/background` is the service worker for session and messaging.
 - `src/index.css` is the shared Tailwind CSS entry imported by UI contexts.
-- `src/shared` holds modules used by more than one context. It is grouped into `crypto`, `session`, `vault`, `entries`, `chrome`, `settings`, and `onboarding`. `constants`, `bytes`, `error-message`, and `utils` stay at the `src/shared` root.
+- `src/shared` holds modules used by more than one context. It is grouped into `session`, `vault` (Chrome storage adapter and `@stay-key/core` binding), `entries`, `chrome`, `settings`, and `onboarding`. `error-message` and `utils` stay at the `src/shared` root.
 - `tests/` holds every Vitest file. Name a file `*.test.ts` and import the module under test with a relative path into `src/`. Vite does not bundle `tests/`.
 
 Sidepanel does not import `src/background`. Put a module that more than one context imports in `src/shared`. Files under `src/` prefer the `@/` alias for project imports.

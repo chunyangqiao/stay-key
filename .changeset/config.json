@@ -5,6 +5,7 @@
   "fixed": [
     [
       "stay-key",
+      "@stay-key/core",
       "@stay-key/extension"
     ]
   ],
