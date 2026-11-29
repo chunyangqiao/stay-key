@@ -77,7 +77,7 @@ export function SettingsRecoveryScreen() {
       <AppHeader title="安全提示问题" onBack={() => void navigate(panelPaths.settings)} />
       <ScreenBody className="px-4 py-5">
         <p className="text-sm text-muted-foreground">
-          当前问题仅供查看。更新时需设置新的问题与答案；不会清空保险库条目。
+          忘记 PIN 码时，可用安全提示问题的答案重置 PIN 码。更新问题和答案不会清空保险库条目。
         </p>
 
         <div className="mt-4 rounded-xl border border-border bg-secondary/50 px-3 py-2.5">

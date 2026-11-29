@@ -10,7 +10,7 @@ const vaultService = createVaultService(chromeVaultStorage);
 
 export const {
   vaultExists,
-  resetMasterPassword,
+  resetPin,
   updateRecoveryCredentials,
   readRecoveryQuestion,
   saveVaultPayload,
@@ -20,8 +20,8 @@ export const {
 export const createVault: typeof vaultService.createVault = (input) =>
   chromeSessionStorage.runExclusive(() => vaultService.createVault(input));
 
-export const unlockWithMasterPassword: typeof vaultService.unlockWithMasterPassword = (pin) =>
-  chromeSessionStorage.runExclusive(() => vaultService.unlockWithMasterPassword(pin));
+export const unlockWithPin: typeof vaultService.unlockWithPin = (pin) =>
+  chromeSessionStorage.runExclusive(() => vaultService.unlockWithPin(pin));
 
 export const unlockWithRecoveryAnswer: typeof vaultService.unlockWithRecoveryAnswer = (answer) =>
   chromeSessionStorage.runExclusive(() => vaultService.unlockWithRecoveryAnswer(answer));

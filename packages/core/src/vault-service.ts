@@ -7,7 +7,7 @@ import {
   DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
   DEFAULT_IDLE_LOCK_MS,
   DEFAULT_LIST_MASK_ENABLED,
-  isValidMasterPin,
+  isValidPin,
   MAX_FAILED_ATTEMPTS,
   RECOVERY_ANSWER_MIN_LENGTH,
 } from "./constants";
@@ -29,7 +29,7 @@ import type {
   VaultStorage,
 } from "./vault-types";
 
-const masterPinSchema = z.string().refine(isValidMasterPin, "请输入 6 位数字主密码。");
+const pinSchema = z.string().refine(isValidPin, "请输入 6 位数字 PIN 码。");
 
 const recoveryAnswerSchema = z
   .string()
@@ -101,13 +101,13 @@ export function createVaultService(storage: VaultStorage, now: () => number = Da
     return until !== undefined && until > now();
   }
 
-  async function recordMasterFailure(vault: PersistedVault): Promise<PersistedVault> {
-    const masterFailCount = vault.masterFailCount + 1;
+  async function recordPinFailure(vault: PersistedVault): Promise<PersistedVault> {
+    const pinFailCount = vault.masterFailCount + 1;
     const next: PersistedVault = {
       ...vault,
-      masterFailCount,
+      masterFailCount: pinFailCount,
       masterCooldownUntil:
-        masterFailCount >= MAX_FAILED_ATTEMPTS ? now() + COOLDOWN_MS : vault.masterCooldownUntil,
+        pinFailCount >= MAX_FAILED_ATTEMPTS ? now() + COOLDOWN_MS : vault.masterCooldownUntil,
     };
     await storage.write(next);
     return next;
@@ -133,30 +133,30 @@ export function createVaultService(storage: VaultStorage, now: () => number = Da
     },
 
     async createVault(input: {
-      masterPassword: string;
+      pin: string;
       recoveryQuestion: string;
       recoveryAnswer: string;
     }): Promise<{ dek: CryptoKey; vault: PersistedVault }> {
-      masterPinSchema.parse(input.masterPassword);
+      pinSchema.parse(input.pin);
       const { question } = parseRecoveryCredentials(input.recoveryQuestion, input.recoveryAnswer);
 
       const dek = await generateDek();
-      const masterSalt = createSalt();
+      const pinSalt = createSalt();
       const recoverySalt = createSalt();
-      const masterKek = await deriveAesKey(input.masterPassword, masterSalt);
+      const pinKek = await deriveAesKey(input.pin, pinSalt);
       const recoveryKek = await deriveAesKey(input.recoveryAnswer, recoverySalt);
 
-      const wrappedByMaster = blobToStored(await wrapDek(masterKek, dek));
+      const wrappedByPin = blobToStored(await wrapDek(pinKek, dek));
       const wrappedByRecovery = blobToStored(await wrapDek(recoveryKek, dek));
       const payloadBytes = encodeUtf8(JSON.stringify(emptyPayload()));
       const encryptedPayload = blobToStored(await encryptAesGcm(dek, payloadBytes));
 
       const vault: PersistedVault = {
         version: 1,
-        masterSalt: toBase64(masterSalt),
+        masterSalt: toBase64(pinSalt),
         recoverySalt: toBase64(recoverySalt),
         recoveryQuestion: question,
-        wrappedDekByMaster: wrappedByMaster,
+        wrappedDekByMaster: wrappedByPin,
         wrappedDekByRecovery: wrappedByRecovery,
         payload: encryptedPayload,
         masterFailCount: 0,
@@ -175,7 +175,7 @@ export function createVaultService(storage: VaultStorage, now: () => number = Da
       return { dek, vault };
     },
 
-    async unlockWithMasterPassword(masterPassword: string): Promise<UnlockResult> {
+    async unlockWithPin(pin: string): Promise<UnlockResult> {
       const vault = await storage.read();
       if (!vault) {
         return { ok: false, reason: "missing-vault" };
@@ -191,7 +191,7 @@ export function createVaultService(storage: VaultStorage, now: () => number = Da
       }
 
       try {
-        const kek = await deriveAesKey(masterPassword, fromBase64(vault.masterSalt));
+        const kek = await deriveAesKey(pin, fromBase64(vault.masterSalt));
         const wrapped = storedToBlob(vault.wrappedDekByMaster);
         const dek = await unwrapDek(kek, wrapped.iv, wrapped.ciphertext);
         const payload = await loadVaultPayload(dek, vault);
@@ -203,7 +203,7 @@ export function createVaultService(storage: VaultStorage, now: () => number = Da
         await storage.write(cleared);
         return { ok: true, dek, vault: cleared, payload };
       } catch {
-        const failed = await recordMasterFailure(vault);
+        const failed = await recordPinFailure(vault);
         if (isCoolingDown(failed.masterCooldownUntil)) {
           return {
             ok: false,
@@ -269,23 +269,23 @@ export function createVaultService(storage: VaultStorage, now: () => number = Da
       }
     },
 
-    async resetMasterPassword(
-      input: { dek: CryptoKey; vault: PersistedVault; masterPassword: string },
+    async resetPin(
+      input: { dek: CryptoKey; vault: PersistedVault; pin: string },
       stillCurrent: () => boolean = () => true,
     ): Promise<PersistedVault | undefined> {
-      masterPinSchema.parse(input.masterPassword);
+      pinSchema.parse(input.pin);
 
-      const masterSalt = createSalt();
-      const masterKek = await deriveAesKey(input.masterPassword, masterSalt);
-      const wrappedByMaster = blobToStored(await wrapDek(masterKek, input.dek));
+      const pinSalt = createSalt();
+      const pinKek = await deriveAesKey(input.pin, pinSalt);
+      const wrappedByPin = blobToStored(await wrapDek(pinKek, input.dek));
 
       if (!stillCurrent()) {
         return undefined;
       }
       const next: PersistedVault = {
         ...input.vault,
-        masterSalt: toBase64(masterSalt),
-        wrappedDekByMaster: wrappedByMaster,
+        masterSalt: toBase64(pinSalt),
+        wrappedDekByMaster: wrappedByPin,
         masterFailCount: 0,
         masterCooldownUntil: undefined,
       };

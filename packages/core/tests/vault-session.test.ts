@@ -93,7 +93,7 @@ it("restores a still-active session but not one past the idle deadline", async (
   const storage = memorySessionStorage();
   const readVault = async () => legacyVaultV1;
   const vault = createVaultService({ read: readVault, async write() {}, async clear() {} });
-  const unlocked = await vault.unlockWithMasterPassword("246810");
+  const unlocked = await vault.unlockWithPin("246810");
   if (!unlocked.ok) {
     throw new Error("expected the v1 fixture to unlock");
   }

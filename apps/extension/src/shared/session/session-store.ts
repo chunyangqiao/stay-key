@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 import { chromeVaultSession } from "./session-persistence";
 import {
-  resetMasterPassword,
+  resetPin,
   saveVaultPayload,
   updateRecoveryCredentials,
   updateVaultSettings,
@@ -73,9 +73,9 @@ export function updateSessionSettings(partial: Partial<VaultSettings>): Promise<
   return updateSessionVault((_, stillCurrent) => updateVaultSettings(partial, stillCurrent));
 }
 
-export function resetSessionPin(masterPassword: string): Promise<boolean> {
+export function resetSessionPin(pin: string): Promise<boolean> {
   return updateSessionVault(({ dek, vault }, stillCurrent) =>
-    resetMasterPassword({ dek, vault, masterPassword }, stillCurrent),
+    resetPin({ dek, vault, pin }, stillCurrent),
   );
 }
 
