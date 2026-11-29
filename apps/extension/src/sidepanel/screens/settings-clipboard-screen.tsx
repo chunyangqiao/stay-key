@@ -3,8 +3,7 @@ import { toast } from "sonner";
 
 import { DEFAULT_CLIPBOARD_CLEAR_MS } from "@stay-key/core";
 import { clipboardClearOptionsMs } from "@/shared/settings/settings-options";
-import { useSessionStore } from "@/shared/session/session-store";
-import { updateVaultSettings } from "@/shared/vault/vault";
+import { updateSessionSettings, useSessionStore } from "@/shared/session/session-store";
 import { AppHeader } from "../components/app-header";
 import { panelPaths } from "../paths";
 import { Screen, ScreenBody } from "../components/screen";
@@ -13,7 +12,6 @@ import { SettingsOptionList } from "./settings-shell";
 export function SettingsClipboardScreen() {
   const navigate = useNavigate();
   const vault = useSessionStore((state) => state.vault);
-  const applyVault = useSessionStore((state) => state.applyVault);
 
   const clipboardClearMs = vault?.settings.clipboardClearMs ?? DEFAULT_CLIPBOARD_CLEAR_MS;
 
@@ -24,12 +22,9 @@ export function SettingsClipboardScreen() {
 
   const patch = async (nextMs: number) => {
     try {
-      const next = await updateVaultSettings({ clipboardClearMs: nextMs });
-      if (!next) {
+      if (!(await updateSessionSettings({ clipboardClearMs: nextMs }))) {
         toast.message("保存失败");
-        return;
       }
-      applyVault(next);
     } catch {
       toast.message("保存失败");
     }

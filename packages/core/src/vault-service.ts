@@ -269,17 +269,19 @@ export function createVaultService(storage: VaultStorage, now: () => number = Da
       }
     },
 
-    async resetMasterPassword(input: {
-      dek: CryptoKey;
-      vault: PersistedVault;
-      masterPassword: string;
-    }): Promise<PersistedVault> {
+    async resetMasterPassword(
+      input: { dek: CryptoKey; vault: PersistedVault; masterPassword: string },
+      stillCurrent: () => boolean = () => true,
+    ): Promise<PersistedVault | undefined> {
       masterPinSchema.parse(input.masterPassword);
 
       const masterSalt = createSalt();
       const masterKek = await deriveAesKey(input.masterPassword, masterSalt);
       const wrappedByMaster = blobToStored(await wrapDek(masterKek, input.dek));
 
+      if (!stillCurrent()) {
+        return undefined;
+      }
       const next: PersistedVault = {
         ...input.vault,
         masterSalt: toBase64(masterSalt),
@@ -291,18 +293,24 @@ export function createVaultService(storage: VaultStorage, now: () => number = Da
       return next;
     },
 
-    async updateRecoveryCredentials(input: {
-      dek: CryptoKey;
-      vault: PersistedVault;
-      recoveryQuestion: string;
-      recoveryAnswer: string;
-    }): Promise<PersistedVault> {
+    async updateRecoveryCredentials(
+      input: {
+        dek: CryptoKey;
+        vault: PersistedVault;
+        recoveryQuestion: string;
+        recoveryAnswer: string;
+      },
+      stillCurrent: () => boolean = () => true,
+    ): Promise<PersistedVault | undefined> {
       const { question } = parseRecoveryCredentials(input.recoveryQuestion, input.recoveryAnswer);
 
       const recoverySalt = createSalt();
       const recoveryKek = await deriveAesKey(input.recoveryAnswer, recoverySalt);
       const wrappedByRecovery = blobToStored(await wrapDek(recoveryKek, input.dek));
 
+      if (!stillCurrent()) {
+        return undefined;
+      }
       const next: PersistedVault = {
         ...input.vault,
         recoverySalt: toBase64(recoverySalt),
@@ -344,9 +352,10 @@ export function createVaultService(storage: VaultStorage, now: () => number = Da
 
     async updateVaultSettings(
       partial: Partial<VaultSettings>,
+      stillCurrent: () => boolean = () => true,
     ): Promise<PersistedVault | undefined> {
       const vault = await storage.read();
-      if (!vault) {
+      if (!vault || !stillCurrent()) {
         return undefined;
       }
       const next: PersistedVault = {

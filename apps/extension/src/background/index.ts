@@ -1,6 +1,4 @@
-import { DEFAULT_IDLE_LOCK_MS } from "@stay-key/core";
-import { clearUnlockedSession, readUnlockedSession } from "@/shared/session/session-persistence";
-import { readPersistedVault } from "@/shared/vault/vault-storage";
+import { chromeVaultSession, watchChromeSystemLock } from "@/shared/session/session-persistence";
 
 const IDLE_ALARM = "stay-key.idle-lock";
 
@@ -20,24 +18,13 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name !== IDLE_ALARM) {
     return;
   }
-  void checkIdleLock();
+  void chromeVaultSession.checkIdleLock().catch(reportLockFailure);
 });
 
-/** OS screen lock clears the in-memory unlock session (PRD v0.7). */
-chrome.idle.onStateChanged.addListener((newState) => {
-  if (newState === "locked") {
-    void clearUnlockedSession();
-  }
+watchChromeSystemLock(() => {
+  void chromeVaultSession.lock().catch(reportLockFailure);
 });
 
-async function checkIdleLock(): Promise<void> {
-  const session = await readUnlockedSession();
-  if (!session) {
-    return;
-  }
-  const vault = await readPersistedVault();
-  const idleLockMs = vault?.settings.idleLockMs ?? DEFAULT_IDLE_LOCK_MS;
-  if (Date.now() - session.lastActivityAt >= idleLockMs) {
-    await clearUnlockedSession();
-  }
+function reportLockFailure(): void {
+  console.error("Could not clear the unlocked vault session.");
 }

@@ -2,67 +2,69 @@ import * as React from "react";
 
 import { toast } from "sonner";
 
-import { useSessionStore } from "@/shared/session/session-store";
+import {
+  watchChromeSessionRemoval,
+  watchChromeSystemLock,
+} from "@/shared/session/session-persistence";
+import {
+  checkIdleLock,
+  forgetUnlockedSession,
+  useSessionStore,
+} from "@/shared/session/session-store";
 
 const activityEvents = ["pointerdown", "keydown", "scroll", "input"] as const;
 
-/**
- * While unlocked, bump session activity on user input and auto-lock after idleLockMs.
- * Activity is stored in chrome.storage.session so the timer continues when the panel is collapsed.
- * Also locks immediately when the OS reports screen lock (chrome.idle "locked").
- */
+function reportLockFailure(): void {
+  toast.message("无法更新解锁会话，请重试。");
+}
+
+function reportIdleLock(locked: boolean): void {
+  if (locked) {
+    toast.message("已自动锁定");
+  }
+}
+
 export function useIdleLock() {
   const unlocked = useSessionStore((state) => state.unlocked);
-  const vault = useSessionStore((state) => state.vault);
-  const lock = useSessionStore((state) => state.lock);
-  const touchActivity = useSessionStore((state) => state.touchActivity);
-  const idleLockMs = vault?.settings.idleLockMs;
 
   React.useEffect(() => {
-    if (!unlocked || idleLockMs === undefined) {
+    const stopWatchingSystemLock = watchChromeSystemLock(() => {
+      const { unlocked: wasUnlocked, lock } = useSessionStore.getState();
+      void lock().catch(reportLockFailure);
+      if (wasUnlocked) {
+        toast.message("系统已锁屏，保险库已锁定");
+      }
+    });
+    const stopWatchingRemoval = watchChromeSessionRemoval(() => {
+      reportIdleLock(forgetUnlockedSession());
+    });
+    return () => {
+      stopWatchingSystemLock();
+      stopWatchingRemoval();
+    };
+  }, []);
+
+  React.useEffect(() => {
+    if (!unlocked) {
       return;
     }
-
-    void touchActivity();
-
     const onActivity = () => {
-      void touchActivity();
+      void useSessionStore.getState().touchActivity().then(reportIdleLock, reportLockFailure);
     };
-
+    onActivity();
     for (const eventName of activityEvents) {
       window.addEventListener(eventName, onActivity, { passive: true });
     }
 
-    const onIdleStateChanged = (newState: "active" | "idle" | "locked") => {
-      if (newState === "locked") {
-        toast.message("系统已锁屏，保险库已锁定");
-        void lock();
-      }
-    };
-    chrome.idle.onStateChanged.addListener(onIdleStateChanged);
-
     const intervalId = window.setInterval(() => {
-      void (async () => {
-        const { readUnlockedSession } = await import("@/shared/session/session-persistence");
-        const session = await readUnlockedSession();
-        if (!session) {
-          toast.message("已自动锁定");
-          await lock();
-          return;
-        }
-        if (Date.now() - session.lastActivityAt >= idleLockMs) {
-          toast.message("已自动锁定");
-          await lock();
-        }
-      })();
+      void checkIdleLock().then(reportIdleLock, reportLockFailure);
     }, 5_000);
 
     return () => {
       for (const eventName of activityEvents) {
         window.removeEventListener(eventName, onActivity);
       }
-      chrome.idle.onStateChanged.removeListener(onIdleStateChanged);
       window.clearInterval(intervalId);
     };
-  }, [unlocked, idleLockMs, lock, touchActivity]);
+  }, [unlocked]);
 }

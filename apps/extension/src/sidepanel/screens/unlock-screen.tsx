@@ -4,7 +4,7 @@ import { useNavigate } from "react-router";
 
 import { Button } from "@/components/ui/button";
 import { isValidMasterPin } from "@stay-key/core";
-import { useSessionStore } from "@/shared/session/session-store";
+import { sessionStamp, useSessionStore } from "@/shared/session/session-store";
 import { unlockWithMasterPassword } from "@/shared/vault/vault";
 import { MasterPinOtp } from "../components/master-pin-otp";
 import { panelPaths } from "../paths";
@@ -35,6 +35,7 @@ export function UnlockScreen() {
         return;
       }
 
+      const stamp = sessionStamp();
       pendingRef.current = true;
       setPending(true);
       setError(undefined);
@@ -42,11 +43,9 @@ export function UnlockScreen() {
         const result = await unlockWithMasterPassword(pin);
         if (result.ok) {
           setPassword("");
-          void setUnlockedSession({
-            dek: result.dek,
-            vault: result.vault,
-            payload: result.payload,
-          });
+          if (!(await setUnlockedSession(result, stamp))) {
+            setError("会话已失效，请重新解锁。");
+          }
           return;
         }
 
@@ -68,6 +67,8 @@ export function UnlockScreen() {
 
         setPassword("");
         setError("未找到保险库，请重新设置。");
+      } catch {
+        setError("无法解锁保险库，请重试。");
       } finally {
         pendingRef.current = false;
         setPending(false);

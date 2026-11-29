@@ -51,8 +51,12 @@ import {
 import { searchEntries } from "@/shared/entries/entries";
 import { filterEntriesForHost, hostsMatch } from "@/shared/entries/host-match";
 import { maskAccount } from "@/shared/entries/mask";
-import { useSessionStore } from "@/shared/session/session-store";
-import { saveVaultPayload } from "@/shared/vault/vault";
+import {
+  saveSessionPayload,
+  sessionIsCurrent,
+  sessionStamp,
+  useSessionStore,
+} from "@/shared/session/session-store";
 import { BrandHeader } from "../components/app-header";
 import { panelPaths } from "../paths";
 import { EntryTags } from "../components/entry-tags";
@@ -116,8 +120,6 @@ export function HomeScreen() {
   const lock = useSessionStore((state) => state.lock);
   const payload = useSessionStore((state) => state.payload);
   const vault = useSessionStore((state) => state.vault);
-  const dek = useSessionStore((state) => state.dek);
-  const applyPayload = useSessionStore((state) => state.applyPayload);
 
   const [query, setQuery] = React.useState("");
   const [editor, setEditor] = React.useState<EditorMode>({ kind: "closed" });
@@ -240,15 +242,9 @@ export function HomeScreen() {
   };
 
   const persist = async (nextEntries: VaultEntry[]) => {
-    if (!dek || !vault) {
+    if (!(await saveSessionPayload({ entries: nextEntries }, sessionStamp()))) {
       throw new Error("会话未解锁");
     }
-    const nextPayload = { entries: nextEntries };
-    const nextVault = await saveVaultPayload(dek, vault, nextPayload);
-    if (!nextVault) {
-      throw new Error("会话未解锁");
-    }
-    applyPayload(nextPayload, nextVault);
   };
 
   const onSave = async (event: React.FormEvent) => {
@@ -294,6 +290,10 @@ export function HomeScreen() {
   };
 
   const onCopy = async (label: string, value: string) => {
+    if (!sessionIsCurrent(sessionStamp())) {
+      toast.message("会话未解锁");
+      return;
+    }
     try {
       await copySecret(value, clipboardClearMs);
       toast.message(`已复制${label}，约 ${Math.round(clipboardClearMs / 1000)} 秒后清除`);
@@ -479,7 +479,7 @@ export function HomeScreen() {
               variant="ghost"
               size="icon"
               aria-label="锁定"
-              onClick={() => void lock()}
+              onClick={() => void lock().catch(() => toast.message("无法清除解锁会话。"))}
             >
               <Lock />
             </Button>

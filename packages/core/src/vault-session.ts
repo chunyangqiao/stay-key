@@ -1,0 +1,196 @@
+import { DEFAULT_IDLE_LOCK_MS } from "./constants";
+import { exportDekRaw, importDekRaw } from "./crypto";
+import { loadVaultPayload } from "./vault-service";
+
+import type { PersistedVault, VaultPayload } from "./vault-types";
+
+export type UnlockedSessionRecord = {
+  dekRaw: string;
+  lastActivityAt: number;
+};
+
+export type VaultSessionStorage = {
+  // Serialize read/modify/write across all clients of this storage.
+  runExclusive<T>(action: () => Promise<T>): Promise<T>;
+  read(): Promise<UnlockedSessionRecord | undefined>;
+  write(record: UnlockedSessionRecord): Promise<void>;
+  clear(): Promise<void>;
+};
+
+type UnlockedVault = {
+  dek: CryptoKey;
+  vault: PersistedVault;
+  payload: VaultPayload;
+};
+
+export type VaultSessionState = {
+  hydrated: boolean;
+  hasVault: boolean;
+  unlocked: boolean;
+  vault: PersistedVault | undefined;
+  dek: CryptoKey | undefined;
+  payload: VaultPayload | undefined;
+};
+
+export function createVaultSession(
+  storage: VaultSessionStorage,
+  readVault: () => Promise<PersistedVault | undefined>,
+  now: () => number = Date.now,
+) {
+  let state: VaultSessionState = {
+    hydrated: false,
+    hasVault: false,
+    unlocked: false,
+    vault: undefined,
+    dek: undefined,
+    payload: undefined,
+  };
+  let epoch = 0;
+  const listeners = new Set<(state: VaultSessionState) => void>();
+
+  function set(patch: Partial<VaultSessionState>): void {
+    state = { ...state, ...patch };
+    for (const listener of listeners) {
+      listener(state);
+    }
+  }
+
+  function invalidate(): boolean {
+    epoch += 1;
+    if (!state.unlocked) {
+      return false;
+    }
+    set({ unlocked: false, dek: undefined, payload: undefined });
+    return true;
+  }
+
+  function isCurrent(stamp: number): boolean {
+    return state.unlocked && epoch === stamp;
+  }
+
+  function idleExpired(record: UnlockedSessionRecord, idleLockMs: number, at: number): boolean {
+    return at - record.lastActivityAt >= idleLockMs;
+  }
+
+  function checkActivity(touch: boolean): Promise<boolean> {
+    if (touch && !state.unlocked) {
+      return Promise.resolve(false);
+    }
+    const stamp = epoch;
+    return storage.runExclusive(async () => {
+      if (epoch !== stamp) {
+        return false;
+      }
+      const record = await storage.read();
+      if (!record) {
+        return isCurrent(stamp) && invalidate();
+      }
+      const vault = state.vault ?? (await readVault());
+      if (epoch !== stamp) {
+        return false;
+      }
+      const at = now();
+      if (idleExpired(record, vault?.settings.idleLockMs ?? DEFAULT_IDLE_LOCK_MS, at)) {
+        const wasUnlocked = invalidate();
+        await storage.clear();
+        return wasUnlocked;
+      }
+      if (touch) {
+        await storage.write({ ...record, lastActivityAt: at });
+        if (epoch !== stamp) {
+          await storage.clear();
+        }
+      }
+      return false;
+    });
+  }
+
+  return {
+    getState: () => state,
+    subscribe(listener: (state: VaultSessionState) => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    stamp: () => epoch,
+    isCurrent,
+    invalidate,
+
+    hydrate(): Promise<void> {
+      const stamp = epoch;
+      return storage.runExclusive(async () => {
+        if (state.unlocked) {
+          return;
+        }
+        const vault = await readVault();
+        const locked = { hydrated: true, hasVault: vault !== undefined, vault };
+        const record = await storage.read();
+        if (record && vault && epoch === stamp) {
+          const idleLockMs = vault.settings.idleLockMs;
+          if (!idleExpired(record, idleLockMs, now())) {
+            let restored: UnlockedVault | undefined;
+            try {
+              const dek = await importDekRaw(record.dekRaw);
+              restored = { dek, vault, payload: await loadVaultPayload(dek, vault) };
+            } catch {
+              console.warn("Could not restore the unlocked vault session.");
+            }
+            if (restored && epoch === stamp && !idleExpired(record, idleLockMs, now())) {
+              set({ ...locked, ...restored, unlocked: true });
+              return;
+            }
+          }
+        }
+        if (record) {
+          await storage.clear();
+        }
+        set(locked);
+      });
+    },
+
+    async setUnlockedSession(
+      { dek, vault, payload }: UnlockedVault,
+      stamp: number,
+    ): Promise<boolean> {
+      if (epoch !== stamp) {
+        return false;
+      }
+      const dekRaw = await exportDekRaw(dek);
+      return storage.runExclusive(async () => {
+        if (epoch !== stamp) {
+          return false;
+        }
+        await storage.write({ dekRaw, lastActivityAt: now() });
+        if (epoch !== stamp) {
+          await storage.clear();
+          return false;
+        }
+        set({ dek, vault, payload, hasVault: true, unlocked: true });
+        return true;
+      });
+    },
+
+    lock(): Promise<void> {
+      invalidate();
+      return storage.runExclusive(() => storage.clear());
+    },
+
+    checkIdleLock: () => checkActivity(false),
+    touchActivity: () => checkActivity(true),
+
+    applyPayload(payload: VaultPayload, vault: PersistedVault, stamp: number): boolean {
+      if (!isCurrent(stamp)) {
+        return false;
+      }
+      set({ payload, vault });
+      return true;
+    },
+
+    applyVault(vault: PersistedVault, stamp: number): boolean {
+      if (!isCurrent(stamp)) {
+        return false;
+      }
+      set({ vault });
+      return true;
+    },
+  };
+}

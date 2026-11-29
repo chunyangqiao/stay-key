@@ -1,6 +1,7 @@
 import * as React from "react";
 
 import { MemoryRouter } from "react-router";
+import { toast } from "sonner";
 
 import { useSessionStore } from "@/shared/session/session-store";
 import { useIdleLock } from "./hooks/use-idle-lock";
@@ -18,11 +19,11 @@ export function SidePanel() {
     [hydrated, region],
   );
 
-  React.useEffect(() => {
-    void hydrate();
-  }, [hydrate]);
-
   useIdleLock();
+
+  React.useEffect(() => {
+    void hydrate().catch(() => toast.message("无法读取保险库，请重新打开侧栏。"));
+  }, [hydrate]);
 
   if (!hydrated || !entryPath) {
     return (

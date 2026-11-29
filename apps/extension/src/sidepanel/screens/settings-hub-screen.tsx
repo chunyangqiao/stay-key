@@ -12,8 +12,7 @@ import {
   DEFAULT_LIST_MASK_ENABLED,
 } from "@stay-key/core";
 import { idleLockOptionsMs } from "@/shared/settings/settings-options";
-import { useSessionStore } from "@/shared/session/session-store";
-import { updateVaultSettings } from "@/shared/vault/vault";
+import { updateSessionSettings, useSessionStore } from "@/shared/session/session-store";
 import { AppHeader } from "../components/app-header";
 import { panelPaths } from "../paths";
 import { Screen, ScreenBody, ScreenFooter, SectionLabel } from "../components/screen";
@@ -27,7 +26,6 @@ export function SettingsHubScreen() {
   const navigate = useNavigate();
   const lock = useSessionStore((state) => state.lock);
   const vault = useSessionStore((state) => state.vault);
-  const applyVault = useSessionStore((state) => state.applyVault);
   const { resolvedTheme, setTheme } = useTheme();
 
   const idleLockMs = vault?.settings.idleLockMs ?? DEFAULT_IDLE_LOCK_MS;
@@ -42,14 +40,11 @@ export function SettingsHubScreen() {
   const clipboardSeconds = Math.round(clipboardClearMs / 1000);
   const isDark = resolvedTheme === "dark";
 
-  const patchSettings = async (partial: Parameters<typeof updateVaultSettings>[0]) => {
+  const patchSettings = async (partial: Parameters<typeof updateSessionSettings>[0]) => {
     try {
-      const next = await updateVaultSettings(partial);
-      if (!next) {
+      if (!(await updateSessionSettings(partial))) {
         toast.message("保存失败");
-        return;
       }
-      applyVault(next);
     } catch {
       toast.message("保存失败");
     }
@@ -141,7 +136,7 @@ export function SettingsHubScreen() {
           variant="outline"
           size="lg"
           className="w-full border-primary text-primary hover:bg-primary/5 hover:text-primary"
-          onClick={() => void lock()}
+          onClick={() => void lock().catch(() => toast.message("无法清除解锁会话。"))}
         >
           立即锁定
         </Button>

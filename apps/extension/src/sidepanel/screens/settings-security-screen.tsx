@@ -3,8 +3,7 @@ import { toast } from "sonner";
 
 import { DEFAULT_IDLE_LOCK_MS } from "@stay-key/core";
 import { idleLockOptionsMs } from "@/shared/settings/settings-options";
-import { useSessionStore } from "@/shared/session/session-store";
-import { updateVaultSettings } from "@/shared/vault/vault";
+import { updateSessionSettings, useSessionStore } from "@/shared/session/session-store";
 import { AppHeader } from "../components/app-header";
 import { panelPaths } from "../paths";
 import { Screen, ScreenBody } from "../components/screen";
@@ -13,20 +12,16 @@ import { SettingsOptionList } from "./settings-shell";
 export function SettingsSecurityScreen() {
   const navigate = useNavigate();
   const vault = useSessionStore((state) => state.vault);
-  const applyVault = useSessionStore((state) => state.applyVault);
-  const touchActivity = useSessionStore((state) => state.touchActivity);
 
   const idleLockMs = vault?.settings.idleLockMs ?? DEFAULT_IDLE_LOCK_MS;
 
   const patchIdle = async (nextMs: number) => {
     try {
-      const next = await updateVaultSettings({ idleLockMs: nextMs });
-      if (!next) {
+      if (!(await updateSessionSettings({ idleLockMs: nextMs }))) {
         toast.message("保存失败");
         return;
       }
-      applyVault(next);
-      await touchActivity();
+      await useSessionStore.getState().touchActivity();
     } catch {
       toast.message("保存失败");
     }
