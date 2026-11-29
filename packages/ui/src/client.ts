@@ -1,0 +1,100 @@
+import {
+  DEFAULT_CLIPBOARD_CLEAR_MS,
+  DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
+  DEFAULT_IDLE_LOCK_MS,
+  DEFAULT_LIST_MASK_ENABLED,
+  type VaultEntry,
+  type VaultSettings,
+} from "@stay-key/core";
+
+export type SyncStatus = "local-only";
+export type LockReason = "user" | "idle" | "system";
+
+export type StayKeyAppInfo = {
+  version: string;
+  brandIconUrl: string;
+  smallIconUrl: string;
+};
+
+export type StayKeyState = {
+  hydrated: boolean;
+  hasVault: boolean;
+  unlocked: boolean;
+  sessionId?: string;
+  lockReason?: LockReason;
+  activeHost?: string;
+  entries: VaultEntry[];
+  settings: VaultSettings;
+  recoveryQuestion?: string;
+  pinCooldownUntil?: number;
+  recoveryCooldownUntil?: number;
+  sync: { status: SyncStatus };
+  appInfo: StayKeyAppInfo;
+};
+
+export type UnlockOutcome =
+  | { ok: true }
+  | {
+      ok: false;
+      reason: "wrong-secret" | "cooldown" | "missing-vault" | "stale-session";
+      remainingAttempts?: number;
+      cooldownUntil?: number;
+    };
+
+export type CreateVaultInput = {
+  pin: string;
+  recoveryQuestion: string;
+  recoveryAnswer: string;
+};
+
+export function createInitialState(appInfo: StayKeyAppInfo): StayKeyState {
+  return {
+    hydrated: false,
+    hasVault: false,
+    unlocked: false,
+    sessionId: undefined,
+    lockReason: undefined,
+    activeHost: undefined,
+    entries: [],
+    settings: {
+      idleLockMs: DEFAULT_IDLE_LOCK_MS,
+      clipboardClearMs: DEFAULT_CLIPBOARD_CLEAR_MS,
+      listMaskEnabled: DEFAULT_LIST_MASK_ENABLED,
+      currentSiteSegmentEnabled: DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
+    },
+    recoveryQuestion: undefined,
+    pinCooldownUntil: undefined,
+    recoveryCooldownUntil: undefined,
+    sync: { status: "local-only" },
+    appInfo,
+  };
+}
+
+export type StayKeyClient = {
+  getSnapshot(): StayKeyState;
+  subscribe(listener: () => void): () => void;
+  hydrate(): Promise<void>;
+  createVault(input: CreateVaultInput): Promise<void>;
+  unlockWithPin(pin: string): Promise<UnlockOutcome>;
+  unlockWithRecoveryAnswer(answer: string): Promise<UnlockOutcome>;
+  lock(): Promise<void>;
+  touchActivity(): Promise<boolean>;
+  checkIdleLock(): Promise<boolean>;
+  watchActivity(listener: () => void): () => void;
+  saveEntries(entries: VaultEntry[], sessionId: string): Promise<boolean>;
+  updateSettings(partial: Partial<VaultSettings>): Promise<boolean>;
+  resetPin(pin: string): Promise<boolean>;
+  updateRecoveryCredentials(question: string, answer: string): Promise<boolean>;
+  isAuthorized(sessionId: string): Promise<boolean>;
+  copyText(value: string): Promise<void>;
+  getActiveHost(): Promise<string | undefined>;
+  readEntryFile(): Promise<string>;
+  writeEntryFile(
+    contents: string,
+    stillCurrent: () => boolean | Promise<boolean>,
+  ): Promise<boolean>;
+  getAppInfo(): Promise<StayKeyAppInfo>;
+  getActionShortcut(): Promise<string | undefined>;
+  openShortcutsPage(): Promise<boolean>;
+  openExternalUrl(url: string): Promise<void>;
+};

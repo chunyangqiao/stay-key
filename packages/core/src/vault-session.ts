@@ -8,6 +8,7 @@ export type UnlockedSessionRecord = {
   dekRaw: string;
   lastActivityAt: number;
   unlockedAt?: number;
+  sessionId?: string;
 };
 
 export type VaultSessionStorage = {
@@ -28,6 +29,7 @@ export type VaultSessionState = {
   hydrated: boolean;
   hasVault: boolean;
   unlocked: boolean;
+  sessionId: string | undefined;
   vault: PersistedVault | undefined;
   dek: CryptoKey | undefined;
   payload: VaultPayload | undefined;
@@ -42,6 +44,7 @@ export function createVaultSession(
     hydrated: false,
     hasVault: false,
     unlocked: false,
+    sessionId: undefined,
     vault: undefined,
     dek: undefined,
     payload: undefined,
@@ -63,7 +66,7 @@ export function createVaultSession(
     if (!state.unlocked) {
       return false;
     }
-    set({ unlocked: false, dek: undefined, payload: undefined });
+    set({ unlocked: false, sessionId: undefined, dek: undefined, payload: undefined });
     return true;
   }
 
@@ -154,13 +157,23 @@ export function createVaultSession(
           return;
         }
         const vault = await readVault();
-        const locked = { hydrated: true, hasVault: vault !== undefined, vault };
+        const locked = {
+          hydrated: true,
+          hasVault: vault !== undefined,
+          vault,
+          sessionId: undefined,
+        };
         const record = await storage.read();
         if (record && vault && epoch === stamp) {
           const idleLockMs = vault.settings.idleLockMs;
           if (!idleExpired(record, idleLockMs, now())) {
             let restored: UnlockedVault | undefined;
+            let sessionId = record.sessionId;
             try {
+              if (!sessionId) {
+                sessionId = crypto.randomUUID();
+                await storage.write({ ...record, sessionId });
+              }
               const dek = await importDekRaw(record.dekRaw);
               restored = { dek, vault, payload: await loadVaultPayload(dek, vault) };
             } catch {
@@ -168,7 +181,7 @@ export function createVaultSession(
             }
             if (restored && epoch === stamp && !idleExpired(record, idleLockMs, now())) {
               unlockedAt = record.unlockedAt;
-              set({ ...locked, ...restored, unlocked: true });
+              set({ ...locked, ...restored, unlocked: true, sessionId });
               return;
             }
           }
@@ -193,13 +206,14 @@ export function createVaultSession(
           return false;
         }
         const at = now();
-        await storage.write({ dekRaw, lastActivityAt: at, unlockedAt: at });
+        const sessionId = crypto.randomUUID();
+        await storage.write({ dekRaw, lastActivityAt: at, unlockedAt: at, sessionId });
         if (epoch !== stamp) {
           await storage.clear();
           return false;
         }
         unlockedAt = at;
-        set({ dek, vault, payload, hasVault: true, unlocked: true });
+        set({ dek, vault, payload, hasVault: true, unlocked: true, sessionId });
         return true;
       });
     },

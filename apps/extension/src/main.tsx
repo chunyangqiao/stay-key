@@ -3,13 +3,14 @@ import { createRoot } from "react-dom/client";
 
 import { ThemeProvider } from "next-themes";
 
-import { Toaster } from "@/components/ui/sonner";
-import { SidePanel } from "./sidepanel/app";
-import "./index.css";
+import { StayKeyApp, Toaster } from "@stay-key/ui";
+import { createChromeStayKeyClient } from "./shared/stay-key-client";
+import "@stay-key/ui/styles.css";
 
 const root = document.getElementById("root");
 
 if (root) {
+  const client = createChromeStayKeyClient();
   createRoot(root).render(
     <React.StrictMode>
       <ThemeProvider
@@ -18,7 +19,7 @@ if (root) {
         enableSystem
         storageKey="stay-key.theme"
       >
-        <SidePanel />
+        <StayKeyApp client={client} />
         <Toaster />
       </ThemeProvider>
     </React.StrictMode>,
