@@ -30,7 +30,7 @@ Stay Key is a pnpm workspace (`apps/*`, `packages/*`). The root `stay-key` packa
   - `src/shared` holds modules used by more than one context, including the Chrome storage adapter that binds `@stay-key/core` (`src/shared/vault`).
   - `tests/` holds every Vitest file. Name a file `*.test.ts` and import the module under test with a relative path into `src/`.
 
-Sidepanel does not import `src/background`. Put a module that more than one context imports in `src/shared`. Files under `src/` prefer the `@/` alias for project imports; import shared vault code from `@stay-key/core`, not by copying it.
+Sidepanel does not import `src/background`. Put a module that more than one context imports in `src/shared`. Files under `src/` prefer the `@/` alias for project imports; import shared vault code from `@stay-key/core`, not by copying it. Consume workspace packages through their declared exports (package imports or `import.meta.resolve`), never by hardcoding `node_modules` paths.
 
 ## User-State Safety  
   

@@ -4,14 +4,14 @@
   "description": "Save accounts, passwords, and other secrets on this computer. Generate strong random passwords when you need one",
   "private": true,
   "scripts": {
-    "dev": "pnpm --filter @stay-key/extension dev",
-    "build": "pnpm -r build",
+    "dev": "node scripts/check-node-version.mjs && pnpm --filter @stay-key/extension dev",
+    "build": "node scripts/check-node-version.mjs && pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
     "lint:fix": "pnpm -r lint:fix",
     "fmt": "pnpm -r fmt",
     "fmt:check": "pnpm -r fmt:check",
-    "test": "pnpm -r test",
+    "test": "node scripts/check-node-version.mjs && pnpm -r test",
     "test:extension:browser": "node scripts/check-node-version.mjs && node scripts/test-extension-browser.mjs",
     "preinstall": "node scripts/check-node-version.mjs",
     "prepare": "husky"
