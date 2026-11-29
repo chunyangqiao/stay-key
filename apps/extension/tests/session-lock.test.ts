@@ -136,6 +136,7 @@ it("keeps only the DEK and activity in session storage and invalidates the panel
       dekRaw: expect.any(String),
       lastActivityAt: 10_000,
       unlockedAt: 10_000,
+      sessionId: expect.any(String),
     },
   });
   const record = await chromeSessionStorage.read();

@@ -1,0 +1,159 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+
+import { StayKeyApp } from "../src/stay-key-app";
+import type { StayKeyClient, StayKeyState } from "../src/client";
+
+function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
+  let state: StayKeyState = {
+    hydrated: true,
+    hasVault: true,
+    unlocked: false,
+    sessionId: initial.unlocked ? "session-1" : undefined,
+    lockReason: undefined,
+    activeHost: undefined,
+    entries: [],
+    settings: {
+      idleLockMs: 120_000,
+      clipboardClearMs: 30_000,
+      listMaskEnabled: true,
+      currentSiteSegmentEnabled: true,
+    },
+    recoveryQuestion: "First pet",
+    pinCooldownUntil: undefined,
+    recoveryCooldownUntil: undefined,
+    sync: { status: "local-only" },
+    appInfo: { version: "0.2.0", brandIconUrl: "/icon128.png", smallIconUrl: "/icon48.png" },
+    ...initial,
+  };
+  const listeners = new Set<() => void>();
+  const update = (patch: Partial<StayKeyState>) => {
+    state = { ...state, ...patch };
+    for (const listener of listeners) listener();
+  };
+  return {
+    getSnapshot: () => state,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    hydrate: vi.fn(async () => undefined),
+    createVault: vi.fn(async () =>
+      update({ hasVault: true, unlocked: true, sessionId: "session-1", lockReason: undefined }),
+    ),
+    unlockWithPin: vi.fn<StayKeyClient["unlockWithPin"]>(async (pin) => {
+      if (pin !== "123456") return { ok: false, reason: "wrong-secret" };
+      update({ unlocked: true, sessionId: "session-1", lockReason: undefined });
+      return { ok: true };
+    }),
+    unlockWithRecoveryAnswer: vi.fn<StayKeyClient["unlockWithRecoveryAnswer"]>(async () => {
+      update({ unlocked: true, sessionId: "session-1", lockReason: undefined });
+      return { ok: true };
+    }),
+    lock: vi.fn(async () =>
+      update({ unlocked: false, sessionId: undefined, entries: [], lockReason: "user" }),
+    ),
+    touchActivity: vi.fn(async () => true),
+    checkIdleLock: vi.fn(async () => false),
+    watchActivity: vi.fn(() => () => undefined),
+    saveEntries: vi.fn(async (entries, sessionId) => {
+      if (sessionId !== state.sessionId) return false;
+      update({ entries });
+      return true;
+    }),
+    updateSettings: vi.fn(async (partial) => {
+      update({ settings: { ...state.settings, ...partial } });
+      return true;
+    }),
+    resetPin: vi.fn(async () => true),
+    updateRecoveryCredentials: vi.fn(async () => true),
+    isAuthorized: vi.fn(async (sessionId) => state.unlocked && state.sessionId === sessionId),
+    copyText: vi.fn(async () => undefined),
+    getActiveHost: vi.fn(async () => undefined),
+    readEntryFile: vi.fn(async () => "{}"),
+    writeEntryFile: vi.fn(async () => true),
+    getAppInfo: vi.fn(async () => state.appInfo),
+    getActionShortcut: vi.fn(async () => undefined),
+    openShortcutsPage: vi.fn(async () => true),
+    openExternalUrl: vi.fn(async () => undefined),
+  };
+}
+
+afterEach(cleanup);
+
+it("unlocks and clears protected navigation history when locked", async () => {
+  const client = fakeClient();
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByRole("heading", { name: "保险库已锁定" })).toBeTruthy();
+  fireEvent.paste(screen.getByLabelText("PIN 码 第 1 位"), {
+    clipboardData: { getData: () => "123456" },
+  });
+  expect(await screen.findByRole("button", { name: "设置" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
+  expect(await screen.findByRole("heading", { name: "设置" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "立即锁定" }));
+  expect(await screen.findByRole("heading", { name: "保险库已锁定" })).toBeTruthy();
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "设置" })).toBeNull());
+
+  fireEvent.paste(screen.getByLabelText("PIN 码 第 1 位"), {
+    clipboardData: { getData: () => "123456" },
+  });
+  expect(await screen.findByRole("button", { name: "设置" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "设置" })).toBeNull();
+});
+
+it("completes onboarding through the injected client", async () => {
+  const client = fakeClient({ hasVault: false });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "开始设置" }));
+  fireEvent.paste(screen.getByLabelText("PIN 码 第 1 位"), {
+    clipboardData: { getData: () => "123456" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+  fireEvent.change(await screen.findByLabelText("提示问题"), {
+    target: { value: "First pet" },
+  });
+  fireEvent.change(screen.getByLabelText("答案"), { target: { value: "Mochi the cat" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "我已了解风险" }));
+  fireEvent.click(screen.getByRole("button", { name: "完成设置" }));
+
+  expect(await screen.findByRole("button", { name: "保存密码" })).toBeTruthy();
+  expect(client.createVault).toHaveBeenCalledWith({
+    pin: "123456",
+    recoveryQuestion: "First pet",
+    recoveryAnswer: "Mochi the cat",
+  });
+});
+
+it("saves an entry through the injected client", async () => {
+  const client = fakeClient({ unlocked: true });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "保存密码" }));
+  fireEvent.change(screen.getByLabelText("网站"), { target: { value: "example.com" } });
+  fireEvent.change(screen.getByLabelText("账号"), { target: { value: "alice" } });
+  fireEvent.change(screen.getByLabelText("密码"), { target: { value: "secret" } });
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+  expect(await screen.findByText("example.com")).toBeTruthy();
+  expect(client.saveEntries).toHaveBeenCalledWith(
+    [expect.objectContaining({ host: "example.com", username: "alice", password: "secret" })],
+    expect.any(String),
+  );
+});
+
+it("routes recovery unlock to PIN reset instead of home", async () => {
+  const client = fakeClient();
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "忘记 PIN 码？" }));
+  fireEvent.change(screen.getByPlaceholderText("输入答案"), {
+    target: { value: "Mochi the cat" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "验证并继续" }));
+
+  expect(await screen.findByRole("heading", { name: "设置新的 PIN 码" })).toBeTruthy();
+});

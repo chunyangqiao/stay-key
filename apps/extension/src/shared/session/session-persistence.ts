@@ -38,6 +38,10 @@ export const chromeSessionStorage: VaultSessionStorage = {
         dekRaw: record.dekRaw,
         lastActivityAt: record.lastActivityAt,
         unlockedAt: unlockTime(record),
+        sessionId:
+          "sessionId" in record && typeof record.sessionId === "string"
+            ? record.sessionId
+            : undefined,
       };
     }
     console.warn("Discarding an invalid unlocked vault session.");

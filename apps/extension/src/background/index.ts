@@ -1,4 +1,7 @@
-import { chromeVaultSession, watchChromeSystemLock } from "@/shared/session/session-persistence";
+import { watchChromeSystemLock } from "@/shared/session/session-persistence";
+import { checkVaultIdleLock, lockVault, registerVaultMessages } from "./messages";
+
+registerVaultMessages();
 
 const IDLE_ALARM = "stay-key.idle-lock";
 
@@ -18,11 +21,11 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name !== IDLE_ALARM) {
     return;
   }
-  void chromeVaultSession.checkIdleLock().catch(reportLockFailure);
+  void checkVaultIdleLock().catch(reportLockFailure);
 });
 
 watchChromeSystemLock(() => {
-  void chromeVaultSession.lock().catch(reportLockFailure);
+  void lockVault("system").catch(reportLockFailure);
 });
 
 function reportLockFailure(): void {

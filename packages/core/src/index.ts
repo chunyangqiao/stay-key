@@ -13,5 +13,6 @@ export {
 export * from "./entry-file";
 export * from "./entry-file-save";
 export * from "./vault-service";
+export * from "./vault-schemas";
 export * from "./vault-session";
 export * from "./vault-types";

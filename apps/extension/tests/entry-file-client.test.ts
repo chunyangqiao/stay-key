@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { readEntryFile, writeEntryFile } from "../src/sidepanel/entry-file-client";
+import { readEntryFile, writeEntryFile } from "../src/shared/entry-file-client";
 
 describe("readEntryFile", () => {
   it("rejects when the open picker is unavailable", async () => {
