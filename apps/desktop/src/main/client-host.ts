@@ -59,8 +59,6 @@ const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("open-url"), url: z.string() }),
 ]);
 
-const CLIPBOARD_UNAVAILABLE = "Desktop 剪贴板尚未接入。";
-
 function externalUrl(value: string): string | undefined {
   let url: URL;
   try {
@@ -77,6 +75,7 @@ function externalUrl(value: string): string | undefined {
 export type ClientHostPorts = {
   getAppInfo(): StayKeyAppInfo;
   openExternalUrl(url: string): Promise<void>;
+  copySecret(value: string, clearAfterMs: number): Promise<void>;
   vaultStorage: VaultStorage;
   sessionStorage: VaultSessionStorage;
   now?(): number;
@@ -279,8 +278,16 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
         const state = session.getState();
         return state.unlocked && state.sessionId === request.sessionId;
       }
-      case "copy-text":
-        throw new Error(CLIPBOARD_UNAVAILABLE);
+      case "copy-text": {
+        const copied = await session.runUnlocked(session.stamp(), async ({ vault }) => {
+          await ports.copySecret(request.value, vault.settings.clipboardClearMs);
+          return true;
+        });
+        if (!copied) {
+          throw new Error("会话未解锁");
+        }
+        return undefined;
+      }
     }
   }
 

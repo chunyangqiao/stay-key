@@ -1,9 +1,10 @@
 import path from "node:path";
 
-import { app, ipcMain, powerMonitor, shell } from "electron";
+import { app, clipboard, ipcMain, powerMonitor, shell } from "electron";
 
 import { createAppLifecycle } from "./lifecycle";
 import { createClientHost } from "./client-host";
+import { createSecretClipboard } from "./clipboard";
 import { createMainWindow } from "./window";
 import { createMemorySessionStorage } from "./session-storage";
 import { createTray } from "./tray";
@@ -45,9 +46,14 @@ async function start(): Promise<void> {
     quitApp: () => app.quit(),
   });
 
+  const secretClipboard = createSecretClipboard({
+    writeText: (value) => clipboard.writeText(value),
+    readText: () => clipboard.readText(),
+  });
   const host = createClientHost({
     getAppInfo: appInfo,
     openExternalUrl: (url) => shell.openExternal(url),
+    copySecret: (value, clearAfterMs) => secretClipboard.copy(value, clearAfterMs),
     vaultStorage: createFileVaultStorage(path.join(app.getPath("userData"), "vault.json")),
     sessionStorage: createMemorySessionStorage(),
   });

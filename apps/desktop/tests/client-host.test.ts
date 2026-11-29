@@ -39,8 +39,10 @@ async function resultOf(host: ClientHost, request: unknown) {
 
 function fakePorts(now?: () => number, file = vaultFile) {
   const opened: string[] = [];
+  const copied: { value: string; clearAfterMs: number }[] = [];
   return {
     opened,
+    copied,
     ports: {
       getAppInfo: () => ({
         version: "0.2.0",
@@ -49,6 +51,9 @@ function fakePorts(now?: () => number, file = vaultFile) {
       }),
       openExternalUrl: async (url: string) => {
         opened.push(url);
+      },
+      copySecret: async (value: string, clearAfterMs: number) => {
+        copied.push({ value, clearAfterMs });
       },
       vaultStorage: createFileVaultStorage(file),
       sessionStorage: createMemorySessionStorage(),
@@ -115,14 +120,28 @@ it("Desktop 不谎报当前站点与浏览器快捷键", async () => {
   expect(await resultOf(host, { type: "open-shortcuts" })).toBe(false);
 });
 
-it("剪贴板命令报告剪贴板未接入，而不是保险库", async () => {
-  const { ports } = fakePorts();
-  const host = createClientHost(ports);
+it("锁定后拒绝复制，剪贴板不被触碰", async () => {
+  const { ports, copied } = fakePorts();
+  const { host } = await unlockedHost(ports);
+  await host.handle({ type: "lock" });
 
   expect(await host.handle({ type: "copy-text", value: "secret" })).toEqual({
     ok: false,
-    error: "Desktop 剪贴板尚未接入。",
+    error: "会话未解锁",
   });
+  expect(copied).toEqual([]);
+});
+
+it("解锁后按保险库偏好把秘密交给剪贴板", async () => {
+  const { ports, copied } = fakePorts();
+  const { host } = await unlockedHost(ports);
+
+  expect(await host.handle({ type: "copy-text", value: "s3cret" })).toMatchObject({ ok: true });
+  expect(copied).toEqual([{ value: "s3cret", clearAfterMs: 30_000 }]);
+
+  await host.handle({ type: "update-settings", partial: { clipboardClearMs: 60_000 } });
+  expect(await host.handle({ type: "copy-text", value: "another" })).toMatchObject({ ok: true });
+  expect(copied.at(-1)).toEqual({ value: "another", clearAfterMs: 60_000 });
 });
 
 it("拒绝畸形请求，且不触发任何宿主能力", async () => {
