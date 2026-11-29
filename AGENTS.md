@@ -10,8 +10,8 @@
 ## Linting and formatting  
   
 - After making code changes, run `pnpm lint:fix` at the repo root (or `pnpm --filter <package> lint:fix`).
-- Before finishing, run `pnpm exec oxlint --deny-warnings --format=agent src tests` inside each changed package directory, plus `pnpm typecheck`.
-- CI runs `pnpm lint`, `pnpm typecheck`, and `pnpm test` on every pull request from a clean checkout; the pre-commit hook only formats and lints staged files.
+- Before finishing, run `pnpm lint` (warnings fail the check) and `pnpm typecheck`.
+- CI runs those checks and `pnpm test` on every pull request; the pre-commit hook only formats and lints staged files.
 
 ## Environment Requirements
 
