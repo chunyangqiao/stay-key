@@ -6,6 +6,9 @@ import type {
 } from "@stay-key/ui/client";
 
 export const CLIENT_REQUEST_CHANNEL = "stay-key:client-request";
+export const CLIENT_EVENT_CHANNEL = "stay-key:client-event";
+// The shared event schema discriminates on this payload channel, not on the IPC channel name.
+export const CLIENT_MESSAGE_CHANNEL = "stay-key:client";
 
 export type ClientRequest =
   | { type: "hydrate" }
@@ -37,6 +40,14 @@ export type ClientResponse =
   | { ok: true; state: StayKeyState; result?: ClientResult; revision: number }
   | { ok: false; error: string };
 
+export type ClientEvent = {
+  type: "state";
+  channel: typeof CLIENT_MESSAGE_CHANNEL;
+  revision: number;
+  state: StayKeyState;
+};
+
 export type StayKeyBridge = {
   request(request: ClientRequest): Promise<ClientResponse>;
+  onState(listener: (payload: unknown) => void): () => void;
 };

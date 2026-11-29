@@ -6,6 +6,7 @@ import {
 } from "@stay-key/ui/client";
 import {
   stayKeyAppInfoSchema,
+  stayKeyClientEventSchema,
   stayKeyClientResponseSchema,
   unlockOutcomeSchema,
 } from "@stay-key/ui/client-schema";
@@ -47,6 +48,13 @@ export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient
     }
     return response.result as T | undefined;
   }
+
+  bridge.onState((payload) => {
+    const parsed = stayKeyClientEventSchema.safeParse(payload);
+    if (parsed.success) {
+      publish(parsed.data.state, parsed.data.revision);
+    }
+  });
 
   return {
     getSnapshot: () => state,
