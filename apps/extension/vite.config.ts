@@ -11,8 +11,12 @@ import manifest from "./manifest.config.ts";
 import pkg from "./package.json" with { type: "json" };
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
+const sharedIconsDir = path.dirname(
+  fileURLToPath(import.meta.resolve("@stay-key/assets/icons/icon16.png")),
+);
 
 export default defineConfig({
+  publicDir: sharedIconsDir,
   plugins: [
     react(),
     tailwindcss(),
