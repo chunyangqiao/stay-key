@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -126,4 +126,20 @@ it("清空后报告保险库不存在，且目录里没有残留文件", async (
 
   expect(await storage.read()).toBeUndefined();
   expect(await readdir(userDataDir)).toEqual([]);
+});
+
+it("写入失败时原保险库完好无损，且不留临时文件", async () => {
+  const storage = createFileVaultStorage(vaultFile);
+  await storage.write(vault);
+  const replacement: PersistedVault = { ...vault, recoveryQuestion: "另一个问题" };
+
+  await chmod(userDataDir, 0o500);
+  try {
+    await expect(storage.write(replacement)).rejects.toThrow();
+  } finally {
+    await chmod(userDataDir, 0o700);
+  }
+
+  expect(await storage.read()).toEqual(vault);
+  expect(await readdir(userDataDir)).toEqual(["vault.json"]);
 });
