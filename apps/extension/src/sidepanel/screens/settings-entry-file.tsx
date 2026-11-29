@@ -2,18 +2,13 @@ import * as React from "react";
 
 import { toast } from "sonner";
 
-import { createEntryId } from "@/shared/entries/entries";
 import {
-  EXPORT_WARNING,
-  entryFileIssueMessage,
-  importConfirmMessage,
-  importNoNewMessage,
-  importSuccessMessage,
   parseEntryFile,
   planImport,
   serializeEntryFile,
+  type EntryFileIssue,
   type ImportPlan,
-} from "@/shared/entries/entry-file";
+} from "@stay-key/core";
 import { sessionIsCurrent, sessionStamp, useSessionStore } from "@/shared/session/session-store";
 import { saveVaultPayload } from "@/shared/vault/vault";
 import { ConfirmDialog } from "../components/confirm-dialog";
@@ -22,6 +17,30 @@ import { isPickerAbort, readEntryFile, writeEntryFile } from "../entry-file-clie
 import { SettingsActionRow, SettingsGroup } from "./settings-shell";
 
 type DialogState = { kind: "export" } | { kind: "import"; plan: ImportPlan };
+
+const EXPORT_WARNING = "导出的文件包含明文密码。保存之后，锁定保险库不会加密这份文件。";
+
+const entryFileIssueMessages: Record<EntryFileIssue, string> = {
+  "invalid-json": "不是合法的 JSON",
+  "unsupported-version": "版本不受支持",
+  "missing-fields": "有条目缺少站点、账号或密码",
+  "bad-tags": "标签格式不对",
+};
+
+function importConfirmMessage(plan: ImportPlan): string {
+  return `将新增 ${plan.added} 条条目，跳过 ${plan.skipped} 条完全相同的条目。不会覆盖或删除已有条目。`;
+}
+
+function importSuccessMessage(plan: ImportPlan): string {
+  return `已新增 ${plan.added} 条，跳过 ${plan.skipped} 条。`;
+}
+
+function importNoNewMessage(skipped: number): string {
+  if (skipped === 0) {
+    return "没有新条目。";
+  }
+  return `没有新条目，已跳过 ${skipped} 条。`;
+}
 
 export function SettingsEntryFileSection() {
   const unlocked = useSessionStore((state) => state.unlocked);
@@ -59,11 +78,11 @@ export function SettingsEntryFileSection() {
         }
         const parsed = parseEntryFile(text);
         if (!parsed.ok) {
-          toast.message(entryFileIssueMessage(parsed.issue));
+          toast.message(entryFileIssueMessages[parsed.issue]);
           return;
         }
         const existing = useSessionStore.getState().payload?.entries ?? [];
-        const plan = planImport(existing, parsed.entries, new Date().toISOString(), createEntryId);
+        const plan = planImport(existing, parsed.entries, new Date().toISOString());
         if (!sessionIsCurrent(stamp)) {
           return;
         }
