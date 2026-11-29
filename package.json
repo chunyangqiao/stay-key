@@ -30,6 +30,7 @@
   "type": "module",
   "devDependencies": {
     "@changesets/cli": "^3.0.3",
+    "agent-browser": "^0.45.0",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.0",
     "oxfmt": "^0.74.0",
