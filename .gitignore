@@ -21,8 +21,7 @@ web-ext-artifacts/
 !.env.example
 *.key
 *.kdbx
-vault/
-!apps/extension/src/shared/vault/
+/vault/
 *.vault
 
 # Logs
