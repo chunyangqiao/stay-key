@@ -16,18 +16,18 @@ export type EntryFileSaveTarget = {
 export async function saveEntryFile(
   contents: string,
   target: EntryFileSaveTarget,
-  stillCurrent: () => boolean,
+  stillCurrent: () => boolean | Promise<boolean>,
 ): Promise<boolean> {
   let writer: EntryFileWriter | undefined;
   try {
-    if (stillCurrent()) {
+    if (await stillCurrent()) {
       writer = await target.open();
-      if (stillCurrent()) {
+      if (await stillCurrent()) {
         await writer.write(contents);
-        if (stillCurrent()) {
+        if (await stillCurrent()) {
           await writer.close();
           writer = undefined;
-          if (stillCurrent()) {
+          if (await stillCurrent()) {
             return true;
           }
         }
@@ -39,7 +39,10 @@ export async function saveEntryFile(
     } catch {
       // Restoring the original contents is still required if abort fails.
     }
-    await rollbackEntryFile(target, !stillCurrent());
+    const active = await Promise.resolve()
+      .then(stillCurrent)
+      .catch(() => false);
+    await rollbackEntryFile(target, !active);
     throw error;
   }
 

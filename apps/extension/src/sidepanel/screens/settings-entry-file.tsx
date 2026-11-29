@@ -11,6 +11,7 @@ import {
 } from "@stay-key/core";
 import {
   saveSessionPayload,
+  sessionIsAuthorized,
   sessionIsCurrent,
   sessionStamp,
   useSessionStore,
@@ -75,12 +76,12 @@ export function SettingsEntryFileSection() {
   async function startImport() {
     await withBusy(async () => {
       const stamp = sessionStamp();
-      if (!sessionIsCurrent(stamp)) {
-        return;
-      }
       try {
+        if (!(await sessionIsAuthorized(stamp))) {
+          return;
+        }
         const text = await readEntryFile();
-        if (!sessionIsCurrent(stamp)) {
+        if (!(await sessionIsAuthorized(stamp))) {
           return;
         }
         const parsed = parseEntryFile(text);
@@ -116,7 +117,7 @@ export function SettingsEntryFileSection() {
       }
       const contents = serializeEntryFile(payload.entries);
       try {
-        await writeEntryFile(contents, () => sessionIsCurrent(stamp), window);
+        await writeEntryFile(contents, () => sessionIsAuthorized(stamp), window);
       } catch (error) {
         if (!isPickerAbort(error)) {
           toast.message("保存失败");
@@ -135,7 +136,7 @@ export function SettingsEntryFileSection() {
     await withBusy(async () => {
       const stamp = sessionStamp();
       try {
-        if (!(await saveSessionPayload({ entries: plan.entries }, stamp))) {
+        if (!(await saveSessionPayload({ entries: plan.entries }, stamp, { cancelOnLock: true }))) {
           setDialog(undefined);
           return;
         }

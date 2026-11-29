@@ -52,8 +52,8 @@ import { searchEntries } from "@/shared/entries/entries";
 import { filterEntriesForHost, hostsMatch } from "@/shared/entries/host-match";
 import { maskAccount } from "@/shared/entries/mask";
 import {
+  runVaultOperation,
   saveSessionPayload,
-  sessionIsCurrent,
   sessionStamp,
   useSessionStore,
 } from "@/shared/session/session-store";
@@ -290,12 +290,15 @@ export function HomeScreen() {
   };
 
   const onCopy = async (label: string, value: string) => {
-    if (!sessionIsCurrent(sessionStamp())) {
-      toast.message("会话未解锁");
-      return;
-    }
     try {
-      await copySecret(value, clipboardClearMs);
+      const copied = await runVaultOperation(sessionStamp(), async () => {
+        await copySecret(value, clipboardClearMs);
+        return true;
+      });
+      if (!copied) {
+        toast.message("会话未解锁");
+        return;
+      }
       toast.message(`已复制${label}，约 ${Math.round(clipboardClearMs / 1000)} 秒后清除`);
     } catch {
       toast.message("复制失败，请再试一次");

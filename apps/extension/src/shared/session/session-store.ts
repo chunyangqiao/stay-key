@@ -1,15 +1,21 @@
 import { create } from "zustand";
 
 import { chromeVaultSession } from "./session-persistence";
-import { saveVaultPayload, updateVaultSettings } from "../vault/vault";
+import {
+  resetMasterPassword,
+  saveVaultPayload,
+  updateRecoveryCredentials,
+  updateVaultSettings,
+} from "../vault/vault";
 
-import type { VaultPayload, VaultSettings } from "@stay-key/core";
+import type { PersistedVault, VaultPayload, VaultSettings } from "@stay-key/core";
 
 export const {
   stamp: sessionStamp,
   isCurrent: sessionIsCurrent,
-  invalidate: forgetUnlockedSession,
+  observeRemoval: forgetUnlockedSession,
   checkIdleLock,
+  runUnlocked: runVaultOperation,
 } = chromeVaultSession;
 
 export const useSessionStore = create(() => ({
@@ -18,25 +24,66 @@ export const useSessionStore = create(() => ({
   setUnlockedSession: chromeVaultSession.setUnlockedSession,
   lock: chromeVaultSession.lock,
   touchActivity: chromeVaultSession.touchActivity,
-  applyVault: chromeVaultSession.applyVault,
 }));
 
 chromeVaultSession.subscribe((state) => useSessionStore.setState(state));
 
-export async function saveSessionPayload(payload: VaultPayload, stamp: number): Promise<boolean> {
-  const { dek, vault } = chromeVaultSession.getState();
-  if (!sessionIsCurrent(stamp) || !dek || !vault) {
-    return false;
-  }
-  const next = await saveVaultPayload(dek, vault, payload, () => sessionIsCurrent(stamp));
-  return next !== undefined && chromeVaultSession.applyPayload(payload, next, stamp);
+export async function sessionIsAuthorized(stamp: number): Promise<boolean> {
+  return (await runVaultOperation(stamp, async () => true)) === true;
 }
 
-export async function updateSessionSettings(partial: Partial<VaultSettings>): Promise<boolean> {
+export async function saveSessionPayload(
+  payload: VaultPayload,
+  stamp: number,
+  { cancelOnLock = false } = {},
+): Promise<boolean> {
+  return (
+    (await runVaultOperation(stamp, async ({ dek, vault }) => {
+      const stillCurrent = cancelOnLock ? () => sessionIsCurrent(stamp) : undefined;
+      const next = await saveVaultPayload(dek, vault, payload, stillCurrent);
+      if (!next) {
+        return false;
+      }
+      chromeVaultSession.applyPayload(payload, next, stamp);
+      return true;
+    })) ?? false
+  );
+}
+
+async function updateSessionVault(
+  update: (
+    active: { dek: CryptoKey; vault: PersistedVault },
+    stillCurrent: () => boolean,
+  ) => Promise<PersistedVault | undefined>,
+): Promise<boolean> {
   const stamp = sessionStamp();
-  if (!sessionIsCurrent(stamp)) {
-    return false;
-  }
-  const next = await updateVaultSettings(partial, () => sessionIsCurrent(stamp));
-  return next !== undefined && chromeVaultSession.applyVault(next, stamp);
+  return (
+    (await runVaultOperation(stamp, async (active) => {
+      const next = await update(active, () => sessionIsCurrent(stamp));
+      if (!next) {
+        return false;
+      }
+      chromeVaultSession.applyVault(next, stamp);
+      return true;
+    })) ?? false
+  );
+}
+
+export function updateSessionSettings(partial: Partial<VaultSettings>): Promise<boolean> {
+  return updateSessionVault((_, stillCurrent) => updateVaultSettings(partial, stillCurrent));
+}
+
+export function resetSessionPin(masterPassword: string): Promise<boolean> {
+  return updateSessionVault(({ dek, vault }, stillCurrent) =>
+    resetMasterPassword({ dek, vault, masterPassword }, stillCurrent),
+  );
+}
+
+export function updateSessionRecoveryCredentials(
+  recoveryQuestion: string,
+  recoveryAnswer: string,
+): Promise<boolean> {
+  return updateSessionVault(({ dek, vault }, stillCurrent) =>
+    updateRecoveryCredentials({ dek, vault, recoveryQuestion, recoveryAnswer }, stillCurrent),
+  );
 }

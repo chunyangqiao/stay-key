@@ -35,8 +35,8 @@ export function useIdleLock() {
         toast.message("系统已锁屏，保险库已锁定");
       }
     });
-    const stopWatchingRemoval = watchChromeSessionRemoval(() => {
-      reportIdleLock(forgetUnlockedSession());
+    const stopWatchingRemoval = watchChromeSessionRemoval((unlockedAt) => {
+      reportIdleLock(forgetUnlockedSession(unlockedAt));
     });
     return () => {
       stopWatchingSystemLock();

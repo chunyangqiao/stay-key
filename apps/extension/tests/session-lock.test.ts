@@ -57,7 +57,7 @@ it("keeps only the DEK and activity in session storage and invalidates the panel
 
   const panel = createVaultSession(chromeSessionStorage, readPersistedVault, () => 10_000);
   const background = createVaultSession(chromeSessionStorage, readPersistedVault, () => 10_000);
-  const stopWatchingRemoval = watchChromeSessionRemoval(panel.invalidate);
+  const stopWatchingRemoval = watchChromeSessionRemoval(panel.observeRemoval);
   let locking: Promise<void> | undefined;
   const stopWatchingSystemLock = watchChromeSystemLock(() => {
     locking = background.lock();
@@ -71,7 +71,11 @@ it("keeps only the DEK and activity in session storage and invalidates the panel
   await panel.setUnlockedSession({ dek, vault, payload: { entries: [] } }, stamp);
 
   expect(session).toEqual({
-    "stay-key.unlocked-session": { dekRaw: expect.any(String), lastActivityAt: 10_000 },
+    "stay-key.unlocked-session": {
+      dekRaw: expect.any(String),
+      lastActivityAt: 10_000,
+      unlockedAt: 10_000,
+    },
   });
   const record = await chromeSessionStorage.read();
   if (!record) {
