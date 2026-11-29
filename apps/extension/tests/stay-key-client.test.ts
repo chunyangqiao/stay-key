@@ -6,7 +6,13 @@ type MessageListener = (
   sendResponse: (response: unknown) => void,
 ) => boolean;
 
-function installRuntime() {
+function installRuntime({
+  queryTabs = async (): Promise<Array<{ url: string }>> => [
+    { url: "https://www.example.com/login" },
+  ],
+}: {
+  queryTabs?: () => Promise<Array<{ url: string }>>;
+} = {}) {
   vi.resetModules();
   const listeners = new Set<MessageListener>();
   let local: Record<string, unknown> = {};
@@ -38,7 +44,7 @@ function installRuntime() {
       },
     },
     tabs: {
-      query: async () => [{ url: "https://www.example.com/login" }],
+      query: queryTabs,
       onActivated: { addListener: () => undefined },
       onUpdated: { addListener: () => undefined },
     },
@@ -70,12 +76,24 @@ function installRuntime() {
 }
 
 it("creates, unlocks, and locks the vault without exposing key material", async () => {
-  const runtime = installRuntime();
+  let releaseQuery!: () => void;
+  const queryGate = new Promise<void>((resolve) => {
+    releaseQuery = resolve;
+  });
+  let readUnlocked = () => false;
+  let unlockedAtQuery: boolean | undefined;
+  const queryTabs = vi.fn(async () => {
+    unlockedAtQuery = readUnlocked();
+    await queryGate;
+    return [{ url: "https://www.example.com/login" }];
+  });
+  const runtime = installRuntime({ queryTabs });
   const { registerVaultMessages } = await import("../src/background/messages");
   const { createChromeStayKeyClient } = await import("../src/shared/stay-key-client");
   const unsubscribe = registerVaultMessages();
   try {
     const client = createChromeStayKeyClient();
+    readUnlocked = () => client.getSnapshot().unlocked;
     await client.hydrate();
     await client.createVault({
       pin: "123456",
@@ -95,11 +113,16 @@ it("creates, unlocks, and locks the vault without exposing key material", async 
       reason: "wrong-secret",
       remainingAttempts: 4,
     });
-    const [, activeHost] = await Promise.all([
-      client.unlockWithPin("123456"),
-      client.getActiveHost(),
-    ]);
-    expect(activeHost).toBe("example.com");
+    const unlocking = client.unlockWithPin("123456");
+    const hostRequest = client.getActiveHost();
+    try {
+      await unlocking;
+      await vi.waitFor(() => expect(queryTabs).toHaveBeenCalledTimes(1));
+      expect(unlockedAtQuery).toBe(true);
+    } finally {
+      releaseQuery();
+    }
+    await expect(hostRequest).resolves.toBe("example.com");
     expect(client.getSnapshot().unlocked).toBe(true);
     expect(client.getSnapshot().lockReason).toBeUndefined();
     runtime.emit({
@@ -210,16 +233,20 @@ it("keeps accepting state after the background worker restarts", async () => {
     recoveryQuestion: "First pet",
     recoveryAnswer: "Mochi the cat",
   });
-  await client.lock();
   stopFirst();
 
   vi.resetModules();
   const secondWorker = await import("../src/background/messages");
+  const onState = vi.fn();
+  const stopObserving = client.subscribe(onState);
   const stopSecond = secondWorker.registerVaultMessages();
   try {
-    await expect(client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
+    await vi.waitFor(() => expect(onState).toHaveBeenCalled());
     expect(client.getSnapshot().unlocked).toBe(true);
+    await client.lock();
+    expect(client.getSnapshot().unlocked).toBe(false);
   } finally {
+    stopObserving();
     stopSecond();
   }
 });

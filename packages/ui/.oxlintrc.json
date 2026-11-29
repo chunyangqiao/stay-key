@@ -1,0 +1,76 @@
+{
+  "rules": {
+    "no-restricted-globals": [
+      "error",
+      {
+        "name": "window",
+        "message": "Inject browser capabilities through StayKeyClient instead of using window."
+      },
+      {
+        "name": "document",
+        "message": "Inject browser capabilities through StayKeyClient instead of using document."
+      },
+      {
+        "name": "navigator",
+        "message": "Inject browser capabilities through StayKeyClient instead of using navigator."
+      },
+      {
+        "name": "localStorage",
+        "message": "Inject persistence through the host instead of using localStorage."
+      },
+      {
+        "name": "sessionStorage",
+        "message": "Inject persistence through the host instead of using sessionStorage."
+      },
+      {
+        "name": "indexedDB",
+        "message": "Inject persistence through the host instead of using indexedDB."
+      },
+      {
+        "name": "fetch",
+        "message": "Inject network access through StayKeyClient instead of using fetch."
+      },
+      {
+        "name": "XMLHttpRequest",
+        "message": "Inject network access through StayKeyClient instead of using XMLHttpRequest."
+      },
+      {
+        "name": "WebSocket",
+        "message": "Inject realtime access through StayKeyClient instead of using WebSocket."
+      },
+      {
+        "name": "FileSystemHandle",
+        "message": "Inject file access through StayKeyClient instead of using FileSystemHandle."
+      },
+      {
+        "name": "FileSystemFileHandle",
+        "message": "Inject file access through StayKeyClient instead of using FileSystemFileHandle."
+      },
+      {
+        "name": "DOMException",
+        "message": "Use platform-neutral client errors instead of DOMException."
+      }
+    ],
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "chrome",
+            "message": "Chrome APIs belong in the Extension adapter."
+          },
+          {
+            "name": "electron",
+            "message": "Electron APIs belong in the Desktop adapter."
+          }
+        ],
+        "patterns": [
+          {
+            "group": ["chrome", "chrome/*", "electron", "electron/*", "node", "node:*"],
+            "message": "Platform APIs belong in host adapters, not @stay-key/ui."
+          }
+        ]
+      }
+    ]
+  }
+}
