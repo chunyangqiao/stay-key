@@ -1,21 +1,12 @@
-import type { VaultEntry } from "@stay-key/core";
+import { createEntry, type EntryFields } from "./entries";
+import type { VaultEntry } from "./vault-types";
 
-export const ENTRY_FILE_NAME = "stay-key-entries.json";
 const ENTRY_FILE_VERSION = 1;
 
-export const EXPORT_WARNING = "导出的文件包含明文密码。保存之后，锁定保险库不会加密这份文件。";
-
-type EntryFileIssue = "invalid-json" | "unsupported-version" | "missing-fields" | "bad-tags";
-
-type ParsedEntry = {
-  host: string;
-  username: string;
-  password: string;
-  tags: string[];
-};
+export type EntryFileIssue = "invalid-json" | "unsupported-version" | "missing-fields" | "bad-tags";
 
 type ParseEntryFileResult =
-  | { ok: true; entries: ParsedEntry[] }
+  | { ok: true; entries: EntryFields[] }
   | { ok: false; issue: EntryFileIssue };
 
 export type ImportPlan = {
@@ -23,34 +14,6 @@ export type ImportPlan = {
   skipped: number;
   entries: VaultEntry[];
 };
-
-export function entryFileIssueMessage(issue: EntryFileIssue): string {
-  switch (issue) {
-    case "invalid-json":
-      return "不是合法的 JSON";
-    case "unsupported-version":
-      return "版本不受支持";
-    case "missing-fields":
-      return "有条目缺少站点、账号或密码";
-    case "bad-tags":
-      return "标签格式不对";
-  }
-}
-
-export function importConfirmMessage(plan: ImportPlan): string {
-  return `将新增 ${plan.added} 条条目，跳过 ${plan.skipped} 条完全相同的条目。不会覆盖或删除已有条目。`;
-}
-
-export function importSuccessMessage(plan: ImportPlan): string {
-  return `已新增 ${plan.added} 条，跳过 ${plan.skipped} 条。`;
-}
-
-export function importNoNewMessage(skipped: number): string {
-  if (skipped === 0) {
-    return "没有新条目。";
-  }
-  return `没有新条目，已跳过 ${skipped} 条。`;
-}
 
 export function serializeEntryFile(entries: readonly VaultEntry[]): string {
   const file = {
@@ -86,7 +49,7 @@ export function parseEntryFile(raw: string): ParseEntryFileResult {
     return { ok: false, issue: "invalid-json" };
   }
 
-  const entries: ParsedEntry[] = [];
+  const entries: EntryFields[] = [];
   for (const item of parsed.entries) {
     const parsedEntry = parseEntry(item);
     if (!parsedEntry.ok) {
@@ -102,9 +65,9 @@ export function parseEntryFile(raw: string): ParseEntryFileResult {
 
 export function planImport(
   existing: readonly VaultEntry[],
-  incoming: readonly ParsedEntry[],
+  incoming: readonly EntryFields[],
   now: string,
-  createId: () => string,
+  createId?: () => string,
 ): ImportPlan {
   const seen = new Set<string>();
   for (const entry of existing) {
@@ -115,6 +78,9 @@ export function planImport(
   let added = 0;
   let skipped = 0;
   for (const entry of incoming) {
+    if (isBlankEntry(entry.host, entry.username, entry.password)) {
+      continue;
+    }
     const key = entryIdentity(entry);
     if (seen.has(key)) {
       skipped += 1;
@@ -122,14 +88,7 @@ export function planImport(
     }
     seen.add(key);
     added += 1;
-    entries.push({
-      id: createId(),
-      host: entry.host,
-      username: entry.username,
-      password: entry.password,
-      tags: entry.tags,
-      updatedAt: now,
-    });
+    entries.push(createEntry(entry, now, createId));
   }
 
   return { added, skipped, entries };
@@ -137,7 +96,7 @@ export function planImport(
 
 function parseEntry(
   value: unknown,
-): { ok: true; entry: ParsedEntry | undefined } | { ok: false; issue: EntryFileIssue } {
+): { ok: true; entry: EntryFields | undefined } | { ok: false; issue: EntryFileIssue } {
   if (!isRecord(value)) {
     return { ok: false, issue: "missing-fields" };
   }
@@ -188,7 +147,7 @@ function isBlankEntry(host: string, username: string, password: string): boolean
   return host.length === 0 && username.length === 0 && password.length === 0;
 }
 
-function entryIdentity(entry: ParsedEntry): string {
+function entryIdentity(entry: EntryFields): string {
   return JSON.stringify([entry.host, entry.username, entry.password, entry.tags]);
 }
 

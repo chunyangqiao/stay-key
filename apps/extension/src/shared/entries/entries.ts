@@ -2,10 +2,6 @@ import Fuse from "fuse.js";
 
 import type { VaultEntry } from "@stay-key/core";
 
-export function createEntryId(): string {
-  return crypto.randomUUID();
-}
-
 export function sortEntries(entries: VaultEntry[]): VaultEntry[] {
   return [...entries].sort((a, b) => {
     const host = a.host.localeCompare(b.host, "zh-CN");
@@ -28,11 +24,4 @@ export function searchEntries(entries: VaultEntry[], query: string): VaultEntry[
     ignoreLocation: true,
   });
   return fuse.search(trimmed).map((result) => result.item);
-}
-
-export function parseTags(raw: string): string[] {
-  return raw
-    .split(/[,，\s]+/)
-    .map((tag) => tag.trim())
-    .filter(Boolean);
 }

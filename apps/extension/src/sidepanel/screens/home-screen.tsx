@@ -40,8 +40,15 @@ import {
   DEFAULT_CLIPBOARD_CLEAR_MS,
   DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
   DEFAULT_LIST_MASK_ENABLED,
+  addEntry,
+  deleteEntry,
+  parseEntryDraft,
+  parseTags,
+  updateEntry,
+  type EntryDraft,
+  type VaultEntry,
 } from "@stay-key/core";
-import { createEntryId, parseTags, searchEntries } from "@/shared/entries/entries";
+import { searchEntries } from "@/shared/entries/entries";
 import { filterEntriesForHost, hostsMatch } from "@/shared/entries/host-match";
 import { maskAccount } from "@/shared/entries/mask";
 import { useSessionStore } from "@/shared/session/session-store";
@@ -51,18 +58,9 @@ import { panelPaths } from "../paths";
 import { EntryTags } from "../components/entry-tags";
 import { Screen, ScreenBody, ScreenFooter } from "../components/screen";
 
-import type { VaultEntry } from "@stay-key/core";
-
 type EditorMode = { kind: "closed" } | { kind: "create" } | { kind: "edit"; entry: VaultEntry };
 
-type Draft = {
-  host: string;
-  username: string;
-  password: string;
-  tags: string;
-};
-
-function emptyDraft(): Draft {
+function emptyDraft(): EntryDraft {
   return {
     host: "",
     username: "",
@@ -123,7 +121,7 @@ export function HomeScreen() {
 
   const [query, setQuery] = React.useState("");
   const [editor, setEditor] = React.useState<EditorMode>({ kind: "closed" });
-  const [draft, setDraft] = React.useState<Draft>(emptyDraft);
+  const [draft, setDraft] = React.useState<EntryDraft>(emptyDraft);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | undefined>();
   const [showPassword, setShowPassword] = React.useState(false);
@@ -255,38 +253,19 @@ export function HomeScreen() {
 
   const onSave = async (event: React.FormEvent) => {
     event.preventDefault();
-    const host = draft.host.trim();
-    const username = draft.username.trim();
-    const password = draft.password;
-    if (!host || !username || !password) {
+    const fields = parseEntryDraft(draft);
+    if (!fields) {
       setError("站点、账号和密码都要填。");
       return;
     }
     setSaving(true);
     setError(undefined);
     try {
-      const tags = parseTags(draft.tags);
       const updatedAt = new Date().toISOString();
-      let nextEntries: VaultEntry[];
-      if (editor.kind === "edit") {
-        nextEntries = entries.map((entry) =>
-          entry.id === editor.entry.id
-            ? { ...entry, host, username, password, tags, updatedAt }
-            : entry,
-        );
-      } else {
-        nextEntries = [
-          ...entries,
-          {
-            id: createEntryId(),
-            host,
-            username,
-            password,
-            tags,
-            updatedAt,
-          },
-        ];
-      }
+      const nextEntries =
+        editor.kind === "edit"
+          ? updateEntry(entries, editor.entry.id, fields, updatedAt)
+          : addEntry(entries, fields, updatedAt);
       await persist(nextEntries);
       toast.message(editor.kind === "edit" ? "已更新" : "已保存");
       closeEditor();
@@ -304,7 +283,7 @@ export function HomeScreen() {
     setSaving(true);
     setError(undefined);
     try {
-      await persist(entries.filter((entry) => entry.id !== editor.entry.id));
+      await persist(deleteEntry(entries, editor.entry.id));
       toast.message("已删除");
       closeEditor();
     } catch (caught) {

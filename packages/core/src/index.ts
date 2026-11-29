@@ -1,5 +1,16 @@
 export * from "./bytes";
 export * from "./constants";
 export * from "./crypto";
+export {
+  addEntry,
+  deleteEntry,
+  parseEntryDraft,
+  parseTags,
+  updateEntry,
+  type EntryDraft,
+  type EntryFields,
+} from "./entries";
+export * from "./entry-file";
+export * from "./entry-file-save";
 export * from "./vault-service";
 export * from "./vault-types";

@@ -46,9 +46,13 @@ function saveHandle(
       options.onWritable?.();
       let next = "";
       return {
-        async write(data: string) {
-          options.onWrite?.(data);
-          next += data;
+        async write(data: string | ArrayBuffer) {
+          const text =
+            typeof data === "string"
+              ? data
+              : new TextDecoder("utf-8", { ignoreBOM: true }).decode(data);
+          options.onWrite?.(text);
+          next += text;
         },
         async close() {
           files.set(path, next);
@@ -210,9 +214,9 @@ describe("writeEntryFile", () => {
     expect(files.has(chosenPath)).toBe(false);
   });
 
-  it("keeps an existing entry file's bytes when the vault locks while the export is being saved", async () => {
+  it("keeps an existing entry file's BOM when the vault locks while the export is being saved", async () => {
     const chosenPath = "chosen-entries.json";
-    const previous = "previous-export\n";
+    const previous = "\uFEFFprevious-export\n";
     const files = new Map<string, string>([[chosenPath, previous]]);
     let vaultLocked = false;
 

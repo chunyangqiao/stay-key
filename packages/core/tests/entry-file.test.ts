@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseEntryFile, planImport, serializeEntryFile } from "../src/shared/entries/entry-file";
-
-import type { VaultEntry } from "@stay-key/core";
+import { parseEntryFile, planImport, serializeEntryFile, type VaultEntry } from "../src";
 
 function saved(
   overrides: Partial<VaultEntry> & Pick<VaultEntry, "host" | "username" | "password">,
@@ -233,5 +231,43 @@ describe("planImport", () => {
     const existing = [saved({ host: "keep.example", username: "amy", password: "p" })];
     const plan = planImport(existing, [], now, ids());
     expect(plan).toEqual({ added: 0, skipped: 0, entries: existing });
+  });
+
+  it("does not add or count blank input when planning a merge directly", () => {
+    const blank = { host: "", username: "", password: "", tags: ["work"] };
+    const whitespace = { ...blank, password: " " };
+    expect(planImport([], [blank, whitespace], now, ids())).toEqual({
+      added: 1,
+      skipped: 0,
+      entries: [{ ...whitespace, id: "new-1", updatedAt: now }],
+    });
+  });
+
+  it("uses the full host string to skip exact matches without replacing existing entries", () => {
+    const data = { host: "https://example.test/a", username: "amy", password: "fixture" };
+    const existing = [saved(data), saved({ ...data, id: "keep", host: "other.test" })];
+    const parsed = parseEntryFile(
+      JSON.stringify({
+        version: 1,
+        entries: [
+          data,
+          { ...data, host: "https://example.test/b" },
+          { ...data, host: "https://EXAMPLE.test/a" },
+        ],
+      }),
+    );
+    if (!parsed.ok) {
+      throw new Error("expected a valid file");
+    }
+
+    expect(planImport(existing, parsed.entries, now, ids())).toEqual({
+      added: 2,
+      skipped: 1,
+      entries: [
+        ...existing,
+        { ...data, host: "https://example.test/b", id: "new-1", tags: [], updatedAt: now },
+        { ...data, host: "https://EXAMPLE.test/a", id: "new-2", tags: [], updatedAt: now },
+      ],
+    });
   });
 });
