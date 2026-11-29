@@ -12,6 +12,8 @@
     "fmt": "pnpm -r fmt",
     "fmt:check": "pnpm -r fmt:check",
     "test": "pnpm -r test",
+    "test:extension:browser": "node scripts/check-node-version.mjs && node scripts/test-extension-browser.mjs",
+    "preinstall": "node scripts/check-node-version.mjs",
     "prepare": "husky"
   },
   "keywords": [
@@ -27,6 +29,9 @@
   "author": "Joe <chunyangqiao91@gmail.com>",
   "license": "MIT",
   "packageManager": "pnpm@12.15.0",
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "type": "module",
   "devDependencies": {
     "@changesets/cli": "^3.0.3",
