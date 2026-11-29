@@ -1,0 +1,10 @@
+{
+  "name": "@stay-key/assets",
+  "version": "0.2.0",
+  "description": "Shared brand and static source assets for Stay Key apps",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./icons/*": "./icons/*"
+  }
+}

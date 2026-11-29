@@ -2,6 +2,7 @@ import * as React from "react";
 
 import { ArrowLeft } from "lucide-react";
 
+import { useStayKeyState } from "../state";
 import { Button } from "./ui/button";
 
 export function AppHeader({
@@ -36,10 +37,11 @@ export function AppHeader({
 }
 
 export function BrandHeader({ actions }: { actions?: React.ReactNode }) {
+  const smallIconUrl = useStayKeyState((state) => state.appInfo.smallIconUrl);
   return (
     <header className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border px-2.5">
       <span className="flex items-center gap-2 pl-1.5">
-        <img src="/icon32.png" alt="" width={18} height={18} className="size-[1.125rem]" />
+        <img src={smallIconUrl} alt="" width={18} height={18} className="size-[1.125rem]" />
         <h1 className="text-row font-semibold tracking-[-0.01em] text-foreground">Stay Key</h1>
       </span>
       {actions ? <div className="ml-auto flex shrink-0 items-center gap-0.5">{actions}</div> : null}

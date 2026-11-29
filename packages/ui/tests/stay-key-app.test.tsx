@@ -145,6 +145,23 @@ it("saves an entry through the injected client", async () => {
   );
 });
 
+it("renders the brand header icon from the injected app info", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    appInfo: {
+      version: "0.2.0",
+      brandIconUrl: "chrome-extension://brand/icon128.png",
+      smallIconUrl: "chrome-extension://brand/icon48.png",
+    },
+  });
+  const { container } = render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByRole("button", { name: "保存密码" })).toBeTruthy();
+  expect(container.querySelector("header img")?.getAttribute("src")).toBe(
+    "chrome-extension://brand/icon48.png",
+  );
+});
+
 it("routes recovery unlock to PIN reset instead of home", async () => {
   const client = fakeClient();
   render(<StayKeyApp client={client} />);
