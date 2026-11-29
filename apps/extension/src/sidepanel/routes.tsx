@@ -5,10 +5,10 @@ import { Navigate, Route, Routes } from "react-router";
 import { useSessionStore } from "@/shared/session/session-store";
 import { panelPaths, regionHomePath, sessionRegion, type SessionRegion } from "./paths";
 import { HomeScreen } from "./screens/home-screen";
-import { MasterPasswordScreen } from "./screens/master-password-screen";
+import { SetupPinScreen } from "./screens/setup-pin-screen";
 import { RecoverScreen } from "./screens/recover-screen";
 import { RecoveryQuestionScreen } from "./screens/recovery-question-screen";
-import { ResetMasterPasswordScreen } from "./screens/reset-master-password-screen";
+import { ResetPinScreen } from "./screens/reset-pin-screen";
 import { SettingsAboutScreen } from "./screens/settings-about-screen";
 import { SettingsClipboardScreen } from "./screens/settings-clipboard-screen";
 import { SettingsHubScreen } from "./screens/settings-hub-screen";
@@ -41,11 +41,11 @@ export function PanelRoutes() {
   return (
     <Routes>
       <Route path={panelPaths.welcome} element={gated("setup", <WelcomeScreen />)} />
-      <Route path={panelPaths.setupPin} element={gated("setup", <MasterPasswordScreen />)} />
+      <Route path={panelPaths.setupPin} element={gated("setup", <SetupPinScreen />)} />
       <Route path={panelPaths.setupRecovery} element={gated("setup", <RecoveryQuestionScreen />)} />
       <Route path={panelPaths.unlock} element={gated("locked", <UnlockScreen />)} />
       <Route path={panelPaths.recover} element={gated("locked", <RecoverScreen />)} />
-      <Route path={panelPaths.reset} element={gated("app", <ResetMasterPasswordScreen />)} />
+      <Route path={panelPaths.reset} element={gated("app", <ResetPinScreen />)} />
       <Route path={panelPaths.home} element={gated("app", <HomeScreen />)} />
       <Route path={panelPaths.settings} element={gated("app", <SettingsHubScreen />)} />
       <Route

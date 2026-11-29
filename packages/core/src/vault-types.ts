@@ -32,6 +32,7 @@ export type VaultStorage = {
   clear: () => Promise<void>;
 };
 
+/** V1 retains its original `master` field names for PIN data on disk. */
 export type PersistedVault = {
   version: 1;
   masterSalt: string;

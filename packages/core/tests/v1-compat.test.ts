@@ -26,7 +26,7 @@ describe("PersistedVault v1 compatibility", () => {
     const { storage } = storageHolding(legacyVaultV1);
     const service = createVaultService(storage);
 
-    const byPin = await service.unlockWithMasterPassword("246810");
+    const byPin = await service.unlockWithPin("246810");
     const byRecovery = await service.unlockWithRecoveryAnswer("legacy-answer-1");
 
     for (const result of [byPin, byRecovery]) {
@@ -34,10 +34,26 @@ describe("PersistedVault v1 compatibility", () => {
     }
   });
 
+  it("resets the PIN of an existing v1 vault without losing its entries", async () => {
+    const { storage } = storageHolding(legacyVaultV1);
+    const service = createVaultService(storage);
+    const recovered = await service.unlockWithRecoveryAnswer("legacy-answer-1");
+    if (!recovered.ok) {
+      throw new Error("expected recovery to succeed");
+    }
+
+    await service.resetPin({ dek: recovered.dek, vault: recovered.vault, pin: "654321" });
+
+    const reopened = createVaultService(storage);
+    expect(await reopened.unlockWithPin("246810")).toMatchObject({ ok: false });
+    const unlocked = await reopened.unlockWithPin("654321");
+    expect(unlocked.ok && unlocked.payload.entries).toEqual(recovered.payload.entries);
+  });
+
   it("writes back only v1 fields, without sync revisions", async () => {
     const { storage, snapshot } = storageHolding(legacyVaultV1);
     const service = createVaultService(storage);
-    const unlocked = await service.unlockWithMasterPassword("246810");
+    const unlocked = await service.unlockWithPin("246810");
     if (!unlocked.ok) {
       throw new Error("expected unlock to succeed");
     }

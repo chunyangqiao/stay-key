@@ -11,9 +11,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { RECOVERY_ANSWER_MIN_LENGTH } from "@stay-key/core";
 import { getErrorMessage } from "@/shared/error-message";
 import {
-  clearPendingMasterPassword,
-  setPendingMasterPassword,
-  takePendingMasterPassword,
+  clearPendingPin,
+  setPendingPin,
+  takePendingPin,
 } from "@/shared/onboarding/onboarding-draft";
 import { sessionStamp, useSessionStore } from "@/shared/session/session-store";
 import { createVault } from "@/shared/vault/vault";
@@ -39,9 +39,9 @@ export function RecoveryQuestionScreen() {
     !pending;
 
   async function handleComplete() {
-    const masterPassword = takePendingMasterPassword();
-    if (!masterPassword) {
-      setError("主密码已失效，请返回重新设置。");
+    const pin = takePendingPin();
+    if (!pin) {
+      setError("PIN 码已失效，请返回重新设置。");
       void navigate(panelPaths.setupPin);
       return;
     }
@@ -51,18 +51,18 @@ export function RecoveryQuestionScreen() {
     setError(undefined);
     try {
       const { dek, vault } = await createVault({
-        masterPassword,
+        pin,
         recoveryQuestion: question,
         recoveryAnswer: answer,
       });
-      clearPendingMasterPassword();
+      clearPendingPin();
       if (!(await setUnlockedSession({ dek, vault, payload: { entries: [] } }, stamp))) {
         await useSessionStore.getState().hydrate();
         return;
       }
       toast.success("保险库已就绪");
     } catch (caught) {
-      setPendingMasterPassword(masterPassword);
+      setPendingPin(pin);
       setError(getErrorMessage(caught));
     } finally {
       setPending(false);

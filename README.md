@@ -19,7 +19,7 @@ The extension UI is currently Simplified Chinese.
 - **Import and export** — save every entry to a plaintext JSON file, or merge a file of the same shape back into the vault. An exact match is skipped. Entries are not overwritten or deleted. The file has no PIN, recovery question, or settings.
 - **Masked lists** — usernames are partially masked, and passwords stay out of list views.
 - **Copy** — copy an account or password. Stay Key clears the clipboard after a short delay if that value is still there. You can choose 15, 30, or 60 seconds; the default is 30.
-- **Unlock** — a 6-digit master PIN, or the recovery question and answer you write during setup. Using the answer asks you to set a new PIN.
+- **Unlock** — a 6-digit PIN, or the recovery question and answer you write during setup. Using the answer asks you to set a new PIN.
 - **Cooldown** — too many failed attempts on the PIN or the recovery answer pauses further tries for a while.
 - **Automatic lock** — the vault locks after a stretch of inactivity. You can choose from 1 to 30 minutes; the default is 2. Locking the screen ends the session immediately.
 - **Themes** — light, dark, or follow the system.

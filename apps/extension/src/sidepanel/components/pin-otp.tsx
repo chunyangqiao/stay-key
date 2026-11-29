@@ -1,9 +1,9 @@
 import * as React from "react";
 
 import { cn } from "@/shared/utils";
-import { MASTER_PIN_LENGTH, sanitizeMasterPinInput } from "@stay-key/core";
+import { PIN_LENGTH, sanitizePinInput } from "@stay-key/core";
 
-export type MasterPinOtpProps = {
+export type PinOtpProps = {
   id?: string;
   value: string;
   onChange: (value: string) => void;
@@ -13,7 +13,7 @@ export type MasterPinOtpProps = {
   "aria-label"?: string;
   /** Enter when all 6 filled (user keypress only; never fires on fill alone). */
   onEnterSubmit?: () => void;
-  /** Fires once when input reaches MASTER_PIN_LENGTH via typing/paste. */
+  /** Fires once when input reaches PIN_LENGTH via typing/paste. */
   onComplete?: (value: string) => void;
   className?: string;
 };
@@ -24,32 +24,32 @@ function digitAt(value: string, index: number): string {
 
 /** Contiguous digit string: set/replace one index, or delete at index (no holes). */
 function mutateDigit(value: string, index: number, digit: string): string {
-  const current = sanitizeMasterPinInput(value);
+  const current = sanitizePinInput(value);
   if (digit === "") {
     return current.slice(0, index) + current.slice(index + 1);
   }
   if (index >= current.length) {
-    return sanitizeMasterPinInput(current + digit);
+    return sanitizePinInput(current + digit);
   }
-  return sanitizeMasterPinInput(current.slice(0, index) + digit + current.slice(index + 1));
+  return sanitizePinInput(current.slice(0, index) + digit + current.slice(index + 1));
 }
 
-export function MasterPinOtp({
-  id = "master-pin-otp",
+export function PinOtp({
+  id = "pin-otp",
   value,
   onChange,
   disabled = false,
   invalid = false,
   autoFocus = false,
-  "aria-label": ariaLabel = "主密码",
+  "aria-label": ariaLabel = "PIN 码",
   onEnterSubmit,
   onComplete,
   className,
-}: MasterPinOtpProps) {
+}: PinOtpProps) {
   const inputsRef = React.useRef<Array<HTMLInputElement | null>>([]);
-  const onCompleteRef = React.useRef<MasterPinOtpProps["onComplete"]>(onComplete);
+  const onCompleteRef = React.useRef<PinOtpProps["onComplete"]>(onComplete);
   const lastCompletedRef = React.useRef<string | undefined>(undefined);
-  const sanitized = sanitizeMasterPinInput(value);
+  const sanitized = sanitizePinInput(value);
 
   React.useEffect(() => {
     onCompleteRef.current = onComplete;
@@ -65,17 +65,17 @@ export function MasterPinOtp({
   }, [sanitized, autoFocus, disabled]);
 
   function focusIndex(index: number) {
-    const clamped = Math.max(0, Math.min(MASTER_PIN_LENGTH - 1, index));
+    const clamped = Math.max(0, Math.min(PIN_LENGTH - 1, index));
     const node = inputsRef.current[clamped];
     node?.focus();
     node?.select();
   }
 
   function commit(next: string, focusAt?: number) {
-    const cleaned = sanitizeMasterPinInput(next);
+    const cleaned = sanitizePinInput(next);
     onChange(cleaned);
     if (
-      cleaned.length === MASTER_PIN_LENGTH &&
+      cleaned.length === PIN_LENGTH &&
       cleaned !== lastCompletedRef.current &&
       onCompleteRef.current
     ) {
@@ -98,17 +98,17 @@ export function MasterPinOtp({
     }
 
     if (digitsOnly.length > 1) {
-      const merged = sanitizeMasterPinInput(sanitized.slice(0, index) + digitsOnly);
-      const nextFocus = Math.min(Math.max(merged.length - 1, index), MASTER_PIN_LENGTH - 1);
+      const merged = sanitizePinInput(sanitized.slice(0, index) + digitsOnly);
+      const nextFocus = Math.min(Math.max(merged.length - 1, index), PIN_LENGTH - 1);
       commit(merged, nextFocus);
       return;
     }
 
     const nextValue = mutateDigit(sanitized, index, digitsOnly);
     const nextFocus =
-      nextValue.length >= MASTER_PIN_LENGTH
-        ? MASTER_PIN_LENGTH - 1
-        : Math.min(Math.max(index + 1, nextValue.length), MASTER_PIN_LENGTH - 1);
+      nextValue.length >= PIN_LENGTH
+        ? PIN_LENGTH - 1
+        : Math.min(Math.max(index + 1, nextValue.length), PIN_LENGTH - 1);
     commit(nextValue, nextFocus);
   }
 
@@ -118,7 +118,7 @@ export function MasterPinOtp({
     }
 
     if (event.key === "Enter") {
-      if (sanitized.length === MASTER_PIN_LENGTH && onEnterSubmit) {
+      if (sanitized.length === PIN_LENGTH && onEnterSubmit) {
         event.preventDefault();
         onEnterSubmit();
       }
@@ -141,7 +141,7 @@ export function MasterPinOtp({
       return;
     }
 
-    if (event.key === "ArrowRight" && index < MASTER_PIN_LENGTH - 1) {
+    if (event.key === "ArrowRight" && index < PIN_LENGTH - 1) {
       event.preventDefault();
       focusIndex(index + 1);
       return;
@@ -157,15 +157,15 @@ export function MasterPinOtp({
       return;
     }
     event.preventDefault();
-    const pasted = sanitizeMasterPinInput(event.clipboardData.getData("text"));
+    const pasted = sanitizePinInput(event.clipboardData.getData("text"));
     if (!pasted) {
       return;
     }
     const merged =
-      index === 0 || pasted.length >= MASTER_PIN_LENGTH
+      index === 0 || pasted.length >= PIN_LENGTH
         ? pasted
-        : sanitizeMasterPinInput(sanitized.slice(0, index) + pasted);
-    commit(merged, Math.min(Math.max(merged.length - 1, 0), MASTER_PIN_LENGTH - 1));
+        : sanitizePinInput(sanitized.slice(0, index) + pasted);
+    commit(merged, Math.min(Math.max(merged.length - 1, 0), PIN_LENGTH - 1));
   }
 
   return (
@@ -175,7 +175,7 @@ export function MasterPinOtp({
       aria-invalid={invalid || undefined}
       className={cn("grid grid-cols-6 gap-2.5", className)}
     >
-      {Array.from({ length: MASTER_PIN_LENGTH }, (_, index) => (
+      {Array.from({ length: PIN_LENGTH }, (_, index) => (
         <input
           key={index}
           ref={(node) => {

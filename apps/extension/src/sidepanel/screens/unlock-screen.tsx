@@ -3,10 +3,10 @@ import * as React from "react";
 import { useNavigate } from "react-router";
 
 import { Button } from "@/components/ui/button";
-import { isValidMasterPin } from "@stay-key/core";
+import { isValidPin } from "@stay-key/core";
 import { sessionStamp, useSessionStore } from "@/shared/session/session-store";
-import { unlockWithMasterPassword } from "@/shared/vault/vault";
-import { MasterPinOtp } from "../components/master-pin-otp";
+import { unlockWithPin } from "@/shared/vault/vault";
+import { PinOtp } from "../components/pin-otp";
 import { panelPaths } from "../paths";
 import { Screen, ScreenBody } from "../components/screen";
 
@@ -15,7 +15,7 @@ export function UnlockScreen() {
   const setUnlockedSession = useSessionStore((state) => state.setUnlockedSession);
   const vault = useSessionStore((state) => state.vault);
 
-  const [password, setPassword] = React.useState("");
+  const [pin, setPin] = React.useState("");
   const [error, setError] = React.useState<string | undefined>();
   const [cooldownUntil, setCooldownUntil] = React.useState<number | undefined>(
     vault?.masterCooldownUntil,
@@ -27,8 +27,8 @@ export function UnlockScreen() {
   const otpDisabled = coolingDown || pending;
 
   const handleUnlock = React.useCallback(
-    async (pin: string) => {
-      if (!isValidMasterPin(pin) || pendingRef.current) {
+    async (enteredPin: string) => {
+      if (!isValidPin(enteredPin) || pendingRef.current) {
         return;
       }
       if (cooldownUntil !== undefined && cooldownUntil > Date.now()) {
@@ -40,9 +40,9 @@ export function UnlockScreen() {
       setPending(true);
       setError(undefined);
       try {
-        const result = await unlockWithMasterPassword(pin);
+        const result = await unlockWithPin(enteredPin);
         if (result.ok) {
-          setPassword("");
+          setPin("");
           if (!(await setUnlockedSession(result, stamp))) {
             setError("会话已失效，请重新解锁。");
           }
@@ -50,22 +50,22 @@ export function UnlockScreen() {
         }
 
         if (result.reason === "cooldown") {
-          setPassword("");
+          setPin("");
           setCooldownUntil(result.cooldownUntil);
           setError(undefined);
           return;
         }
 
         if (result.reason === "wrong-secret") {
-          setPassword("");
-          setError("主密码错误，请重试");
+          setPin("");
+          setError("PIN 码错误，请重试");
           if (result.vault) {
             setCooldownUntil(result.vault.masterCooldownUntil);
           }
           return;
         }
 
-        setPassword("");
+        setPin("");
         setError("未找到保险库，请重新设置。");
       } catch {
         setError("无法解锁保险库，请重试。");
@@ -82,24 +82,23 @@ export function UnlockScreen() {
       <ScreenBody className="flex flex-col items-center justify-center px-4 pt-10 pb-14">
         <img src="/icon128.png" alt="" width={64} height={64} className="size-16" />
         <h2 className="mt-4 text-center text-title font-semibold text-foreground">保险库已锁定</h2>
-        <p className="mt-2 text-center text-sm text-muted-foreground">请输入 6 位主密码</p>
+        <p className="mt-2 text-center text-sm text-muted-foreground">请输入 6 位数字 PIN 码</p>
 
-        <MasterPinOtp
+        <PinOtp
           className="mt-8 w-full max-w-[20rem]"
-          id="unlock-password"
-          value={password}
+          id="unlock-pin"
+          value={pin}
           onChange={(next) => {
-            setPassword(next);
+            setPin(next);
             if (error) {
               setError(undefined);
             }
           }}
           disabled={otpDisabled}
           invalid={Boolean(error) || coolingDown}
-          aria-label="主密码"
           autoFocus
-          onComplete={(pin) => {
-            void handleUnlock(pin);
+          onComplete={(enteredPin) => {
+            void handleUnlock(enteredPin);
           }}
         />
 
@@ -123,7 +122,7 @@ export function UnlockScreen() {
           disabled={coolingDown}
           onClick={() => void navigate(panelPaths.recover)}
         >
-          忘记主密码？
+          忘记 PIN 码？
         </Button>
       </ScreenBody>
     </Screen>

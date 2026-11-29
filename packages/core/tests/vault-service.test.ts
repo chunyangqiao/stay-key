@@ -21,7 +21,7 @@ function memoryStorage(): VaultStorage & { snapshot: () => PersistedVault | unde
 }
 
 const credentials = {
-  masterPassword: "123456",
+  pin: "123456",
   recoveryQuestion: "第一只宠物的名字",
   recoveryAnswer: "mochi-the-cat",
 };
@@ -48,41 +48,41 @@ describe("vault service", () => {
 
     const persisted = JSON.stringify(storage.snapshot());
     expect(persisted).not.toContain(entry.password);
-    expect(persisted).not.toContain(credentials.masterPassword);
+    expect(persisted).not.toContain(credentials.pin);
     expect(persisted).not.toContain(credentials.recoveryAnswer);
 
-    const unlocked = await createVaultService(storage).unlockWithMasterPassword("123456");
+    const unlocked = await createVaultService(storage).unlockWithPin("123456");
     expect(unlocked.ok).toBe(true);
     if (unlocked.ok) {
       expect(unlocked.payload).toEqual({ entries: [entry] });
     }
   });
 
-  it("locks master unlock after repeated wrong PINs until the cooldown passes", async () => {
+  it("blocks PIN unlock after repeated wrong PINs until the cooldown passes", async () => {
     let clock = 1_000_000;
     const storage = memoryStorage();
     const service = createVaultService(storage, () => clock);
     await service.createVault(credentials);
 
     for (let attempt = 1; attempt <= 4; attempt += 1) {
-      const result = await service.unlockWithMasterPassword("000000");
+      const result = await service.unlockWithPin("000000");
       expect(result).toMatchObject({
         ok: false,
         reason: "wrong-secret",
         remainingAttempts: 5 - attempt,
       });
     }
-    expect(await service.unlockWithMasterPassword("000000")).toMatchObject({
+    expect(await service.unlockWithPin("000000")).toMatchObject({
       ok: false,
       reason: "cooldown",
     });
-    expect(await service.unlockWithMasterPassword("123456")).toMatchObject({
+    expect(await service.unlockWithPin("123456")).toMatchObject({
       ok: false,
       reason: "cooldown",
     });
 
     clock += COOLDOWN_MS + 1;
-    expect((await service.unlockWithMasterPassword("123456")).ok).toBe(true);
+    expect((await service.unlockWithPin("123456")).ok).toBe(true);
   });
 
   it("preserves recovery attempt counts and cooldown without blocking PIN unlock", async () => {
@@ -104,7 +104,7 @@ describe("vault service", () => {
       reason: "cooldown",
       cooldownUntil,
     });
-    expect(await service.unlockWithMasterPassword(credentials.masterPassword)).toMatchObject({
+    expect(await service.unlockWithPin(credentials.pin)).toMatchObject({
       ok: true,
     });
     expect(await service.unlockWithRecoveryAnswer(credentials.recoveryAnswer)).toMatchObject({
@@ -133,22 +133,22 @@ describe("vault service", () => {
     }
     expect(recovered.payload.entries).toEqual([entry]);
 
-    await service.resetMasterPassword({
+    await service.resetPin({
       dek: recovered.dek,
       vault: recovered.vault,
-      masterPassword: "654321",
+      pin: "654321",
     });
 
-    expect(await service.unlockWithMasterPassword("123456")).toMatchObject({ ok: false });
-    const unlocked = await service.unlockWithMasterPassword("654321");
+    expect(await service.unlockWithPin("123456")).toMatchObject({ ok: false });
+    const unlocked = await service.unlockWithPin("654321");
     expect(unlocked.ok && unlocked.payload.entries).toEqual([entry]);
   });
 
   it("rejects invalid PINs and weak recovery answers", async () => {
     const service = createVaultService(memoryStorage());
 
-    await expect(service.createVault({ ...credentials, masterPassword: "12345" })).rejects.toThrow(
-      "请输入 6 位数字主密码。",
+    await expect(service.createVault({ ...credentials, pin: "12345" })).rejects.toThrow(
+      "请输入 6 位数字 PIN 码。",
     );
     await expect(
       service.createVault({ ...credentials, recoveryAnswer: "short" }),

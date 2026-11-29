@@ -108,7 +108,7 @@ async function setupSession() {
     locking = background.lock();
   });
   const { dek, vault } = await createVault({
-    masterPassword: "123456",
+    pin: "123456",
     recoveryQuestion: "First pet",
     recoveryAnswer: "Mochi the cat",
   });

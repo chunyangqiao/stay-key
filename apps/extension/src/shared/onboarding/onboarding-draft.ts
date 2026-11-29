@@ -1,20 +1,20 @@
-/** Holds the master password only between onboarding steps; never persisted. */
-let pendingMasterPassword: string | undefined;
+/** Holds the PIN only between onboarding steps; never persisted. */
+let pendingPin: string | undefined;
 
-export function setPendingMasterPassword(password: string): void {
-  pendingMasterPassword = password;
+export function setPendingPin(pin: string): void {
+  pendingPin = pin;
 }
 
-export function takePendingMasterPassword(): string | undefined {
-  const value = pendingMasterPassword;
-  pendingMasterPassword = undefined;
+export function takePendingPin(): string | undefined {
+  const value = pendingPin;
+  pendingPin = undefined;
   return value;
 }
 
-export function peekPendingMasterPassword(): string | undefined {
-  return pendingMasterPassword;
+export function peekPendingPin(): string | undefined {
+  return pendingPin;
 }
 
-export function clearPendingMasterPassword(): void {
-  pendingMasterPassword = undefined;
+export function clearPendingPin(): void {
+  pendingPin = undefined;
 }
