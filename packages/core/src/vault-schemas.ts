@@ -15,3 +15,20 @@ export const vaultSettingsSchema = z.object({
   listMaskEnabled: z.boolean().optional(),
   currentSiteSegmentEnabled: z.boolean().optional(),
 });
+
+export const cipherBlobSchema = z.object({ iv: z.string(), ciphertext: z.string() });
+
+export const persistedVaultSchema = z.object({
+  version: z.literal(1),
+  masterSalt: z.string(),
+  recoverySalt: z.string(),
+  recoveryQuestion: z.string(),
+  wrappedDekByMaster: cipherBlobSchema,
+  wrappedDekByRecovery: cipherBlobSchema,
+  payload: cipherBlobSchema,
+  masterFailCount: z.number(),
+  masterCooldownUntil: z.number().optional(),
+  recoveryFailCount: z.number(),
+  recoveryCooldownUntil: z.number().optional(),
+  settings: vaultSettingsSchema,
+});

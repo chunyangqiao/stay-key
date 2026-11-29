@@ -1,13 +1,15 @@
 import path from "node:path";
 
-import { app, ipcMain, shell } from "electron";
+import { app, ipcMain, powerMonitor, shell } from "electron";
 
 import { createAppLifecycle } from "./lifecycle";
 import { createClientHost } from "./client-host";
 import { createMainWindow } from "./window";
+import { createMemorySessionStorage } from "./session-storage";
 import { createTray } from "./tray";
+import { createFileVaultStorage } from "./vault-storage";
 import { resolveAssetUrls } from "./assets";
-import { CLIENT_REQUEST_CHANNEL } from "@/shared/client-messages";
+import { CLIENT_EVENT_CHANNEL, CLIENT_REQUEST_CHANNEL } from "@/shared/client-messages";
 
 import type { StayKeyAppInfo } from "@stay-key/ui/client";
 
@@ -15,6 +17,7 @@ declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string | undefined;
 declare const MAIN_WINDOW_VITE_NAME: string;
 
 const rendererDir = path.join(__dirname, "../renderer", MAIN_WINDOW_VITE_NAME);
+const IDLE_CHECK_INTERVAL_MS = 10_000;
 
 function appInfo(): StayKeyAppInfo {
   return {
@@ -45,8 +48,22 @@ async function start(): Promise<void> {
   const host = createClientHost({
     getAppInfo: appInfo,
     openExternalUrl: (url) => shell.openExternal(url),
+    vaultStorage: createFileVaultStorage(path.join(app.getPath("userData"), "vault.json")),
+    sessionStorage: createMemorySessionStorage(),
   });
   ipcMain.handle(CLIENT_REQUEST_CHANNEL, (_event, payload: unknown) => host.handle(payload));
+  host.subscribe((event) => {
+    if (!mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(CLIENT_EVENT_CHANNEL, event);
+    }
+  });
+
+  const reportLockFailure = () => console.error("Could not clear the unlocked vault session.");
+  powerMonitor.on("lock-screen", () => void host.lock("system").catch(reportLockFailure));
+  powerMonitor.on("suspend", () => void host.lock("system").catch(reportLockFailure));
+  const idleTimer = setInterval(() => {
+    void host.checkIdleLock().catch(reportLockFailure);
+  }, IDLE_CHECK_INTERVAL_MS);
 
   mainWindow.on("close", (event) => {
     if (lifecycle.interceptClose()) {
@@ -63,6 +80,7 @@ async function start(): Promise<void> {
   app.on("activate", () => lifecycle.show());
   app.on("before-quit", () => {
     lifecycle.beginQuit();
+    clearInterval(idleTimer);
     tray.destroy();
   });
   // Subscribing opts out of Electron's default quit, so the tray keeps the process alive.

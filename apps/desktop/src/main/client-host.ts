@@ -1,9 +1,31 @@
-import { vaultEntrySchema, vaultSettingsSchema } from "@stay-key/core";
-import { createInitialState } from "@stay-key/ui/client";
+import {
+  createVaultService,
+  createVaultSession,
+  DEFAULT_CLIPBOARD_CLEAR_MS,
+  DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
+  DEFAULT_IDLE_LOCK_MS,
+  DEFAULT_LIST_MASK_ENABLED,
+  vaultEntrySchema,
+  vaultSettingsSchema,
+} from "@stay-key/core";
 import { z } from "zod";
 
-import type { StayKeyAppInfo, StayKeyState } from "@stay-key/ui/client";
-import type { ClientRequest, ClientResponse, ClientResult } from "@/shared/client-messages";
+import { createSerialQueue } from "./serial-queue";
+import {
+  CLIENT_MESSAGE_CHANNEL,
+  type ClientEvent,
+  type ClientRequest,
+  type ClientResponse,
+  type ClientResult,
+} from "@/shared/client-messages";
+
+import type {
+  PersistedVault,
+  VaultPayload,
+  VaultSessionStorage,
+  VaultStorage,
+} from "@stay-key/core";
+import type { LockReason, StayKeyAppInfo, StayKeyState } from "@stay-key/ui/client";
 
 const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("hydrate") }),
@@ -37,7 +59,6 @@ const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("open-url"), url: z.string() }),
 ]);
 
-const VAULT_UNAVAILABLE = "Desktop 保险库尚未接入。";
 const CLIPBOARD_UNAVAILABLE = "Desktop 剪贴板尚未接入。";
 
 function externalUrl(value: string): string | undefined {
@@ -56,21 +77,121 @@ function externalUrl(value: string): string | undefined {
 export type ClientHostPorts = {
   getAppInfo(): StayKeyAppInfo;
   openExternalUrl(url: string): Promise<void>;
+  vaultStorage: VaultStorage;
+  sessionStorage: VaultSessionStorage;
+  now?(): number;
 };
 
 export type ClientHost = {
   handle(payload: unknown): Promise<ClientResponse>;
+  lock(reason: LockReason): Promise<void>;
+  checkIdleLock(): Promise<boolean>;
+  subscribe(listener: (event: ClientEvent) => void): () => void;
 };
 
 export function createClientHost(ports: ClientHostPorts): ClientHost {
-  let state: StayKeyState = createInitialState(ports.getAppInfo());
+  const now = ports.now ?? Date.now;
+  const vaultService = createVaultService(ports.vaultStorage, now);
+  const session = createVaultSession(ports.sessionStorage, ports.vaultStorage.read, now);
+  const listeners = new Set<(event: ClientEvent) => void>();
+  let lockReason: LockReason | undefined;
   let revision = 0;
+  const enqueue = createSerialQueue();
+
+  function snapshot(): StayKeyState {
+    const state = session.getState();
+    return {
+      hydrated: state.hydrated,
+      hasVault: state.hasVault,
+      unlocked: state.unlocked,
+      sessionId: state.sessionId,
+      lockReason,
+      activeHost: undefined,
+      entries: state.unlocked ? (state.payload?.entries ?? []) : [],
+      settings: {
+        idleLockMs: state.vault?.settings.idleLockMs ?? DEFAULT_IDLE_LOCK_MS,
+        clipboardClearMs: state.vault?.settings.clipboardClearMs ?? DEFAULT_CLIPBOARD_CLEAR_MS,
+        listMaskEnabled: state.vault?.settings.listMaskEnabled ?? DEFAULT_LIST_MASK_ENABLED,
+        currentSiteSegmentEnabled:
+          state.vault?.settings.currentSiteSegmentEnabled ?? DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
+      },
+      recoveryQuestion: state.vault?.recoveryQuestion,
+      pinCooldownUntil: state.vault?.masterCooldownUntil,
+      recoveryCooldownUntil: state.vault?.recoveryCooldownUntil,
+      sync: { status: "local-only" },
+      appInfo: ports.getAppInfo(),
+    };
+  }
+
+  function broadcast(): void {
+    revision += 1;
+    const event: ClientEvent = {
+      type: "state",
+      channel: CLIENT_MESSAGE_CHANNEL,
+      revision,
+      state: snapshot(),
+    };
+    for (const listener of listeners) {
+      listener(event);
+    }
+  }
+
+  session.subscribe(broadcast);
+
+  async function lockNow(reason: LockReason): Promise<void> {
+    if (session.getState().unlocked) {
+      lockReason = reason;
+    }
+    await session.lock();
+  }
+
+  async function checkIdleNow(touch: boolean): Promise<boolean> {
+    const locked = await (touch ? session.touchActivity() : session.checkIdleLock());
+    if (locked) {
+      lockReason = "idle";
+      broadcast();
+    }
+    return locked;
+  }
+
+  async function savePayload(payload: VaultPayload, stamp: number): Promise<boolean> {
+    return (
+      (await session.runUnlocked(stamp, async ({ dek, vault }) => {
+        const next = await vaultService.saveVaultPayload(dek, vault, payload, () =>
+          session.isCurrent(stamp),
+        );
+        if (!next) {
+          return false;
+        }
+        session.applyPayload(payload, next, stamp);
+        return true;
+      })) ?? false
+    );
+  }
+
+  async function updateVault(
+    update: (
+      active: { dek: CryptoKey; vault: PersistedVault },
+      stillCurrent: () => boolean,
+    ) => Promise<PersistedVault | undefined>,
+  ): Promise<boolean> {
+    const stamp = session.stamp();
+    return (
+      (await session.runUnlocked(stamp, async (active) => {
+        const next = await update(active, () => session.isCurrent(stamp));
+        if (!next) {
+          return false;
+        }
+        session.applyVault(next, stamp);
+        return true;
+      })) ?? false
+    );
+  }
 
   async function dispatch(request: ClientRequest): Promise<ClientResult> {
     switch (request.type) {
       case "hydrate":
-        // No vault storage is wired up yet, so an empty vault is the truthful hydrated state.
-        state = { ...state, hydrated: true };
+        await session.hydrate();
         return undefined;
       case "get-app-info":
         return ports.getAppInfo();
@@ -87,39 +208,107 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
         await ports.openExternalUrl(url);
         return undefined;
       }
+      case "create-vault": {
+        const stamp = session.stamp();
+        const created = await ports.sessionStorage.runExclusive(async () => {
+          if (await vaultService.vaultExists()) {
+            throw new Error("这台电脑已有保险库，请先解锁。");
+          }
+          return vaultService.createVault(request.input);
+        });
+        lockReason = undefined;
+        await session.setUnlockedSession({ ...created, payload: { entries: [] } }, stamp);
+        return undefined;
+      }
+      case "unlock-pin":
+      case "unlock-recovery": {
+        lockReason = undefined;
+        const stamp = session.stamp();
+        const unlocked = await ports.sessionStorage.runExclusive(() =>
+          request.type === "unlock-pin"
+            ? vaultService.unlockWithPin(request.pin)
+            : vaultService.unlockWithRecoveryAnswer(request.answer),
+        );
+        if (unlocked.ok) {
+          const accepted = await session.setUnlockedSession(unlocked, stamp);
+          return accepted ? { ok: true } : { ok: false, reason: "stale-session" };
+        }
+        await session.hydrate();
+        return {
+          ok: false,
+          reason: unlocked.reason,
+          remainingAttempts: unlocked.remainingAttempts,
+          cooldownUntil: unlocked.cooldownUntil,
+        };
+      }
       case "lock":
+        await lockNow("user");
         return undefined;
       case "touch-activity":
+        return checkIdleNow(true);
       case "check-idle-lock":
-      case "is-authorized":
-        return false;
-      case "create-vault":
-      case "unlock-pin":
-      case "unlock-recovery":
-      case "save-entries":
+        return checkIdleNow(false);
+      case "save-entries": {
+        const state = session.getState();
+        if (!state.unlocked || state.sessionId !== request.sessionId) {
+          return false;
+        }
+        return savePayload({ entries: request.entries }, session.stamp());
+      }
       case "update-settings":
+        return updateVault((_, stillCurrent) =>
+          vaultService.updateVaultSettings(request.partial, stillCurrent),
+        );
       case "reset-pin":
+        return updateVault(({ dek, vault }, stillCurrent) =>
+          vaultService.resetPin({ dek, vault, pin: request.pin }, stillCurrent),
+        );
       case "update-recovery":
-        throw new Error(VAULT_UNAVAILABLE);
+        return updateVault(({ dek, vault }, stillCurrent) =>
+          vaultService.updateRecoveryCredentials(
+            {
+              dek,
+              vault,
+              recoveryQuestion: request.question,
+              recoveryAnswer: request.answer,
+            },
+            stillCurrent,
+          ),
+        );
+      case "is-authorized": {
+        const state = session.getState();
+        return state.unlocked && state.sessionId === request.sessionId;
+      }
       case "copy-text":
         throw new Error(CLIPBOARD_UNAVAILABLE);
     }
   }
 
   return {
-    async handle(payload) {
+    handle(payload) {
       const parsed = requestSchema.safeParse(payload);
       if (!parsed.success) {
-        return { ok: false, error: "请求格式不正确" };
+        return Promise.resolve({ ok: false, error: "请求格式不正确" });
       }
-      try {
-        const result = await dispatch(parsed.data);
-        revision += 1;
-        state = { ...state, appInfo: ports.getAppInfo() };
-        return { ok: true, state, result, revision };
-      } catch (error) {
-        return { ok: false, error: error instanceof Error ? error.message : "操作失败" };
-      }
+      return enqueue(async () => {
+        try {
+          const result = await dispatch(parsed.data);
+          revision += 1;
+          return { ok: true, state: snapshot(), result, revision };
+        } catch (error) {
+          return { ok: false, error: error instanceof Error ? error.message : "操作失败" };
+        }
+      });
+    },
+    lock(reason) {
+      return enqueue(() => lockNow(reason));
+    },
+    checkIdleLock() {
+      return enqueue(() => checkIdleNow(false));
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
   };
 }

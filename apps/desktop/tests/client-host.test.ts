@@ -1,8 +1,33 @@
-import { expect, it } from "vitest";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { createClientHost } from "@/main/client-host";
+import { createMemorySessionStorage } from "@/main/session-storage";
+import { createFileVaultStorage } from "@/main/vault-storage";
 
 import type { ClientHost } from "@/main/client-host";
+import type { ClientEvent } from "@/shared/client-messages";
+
+const onboarding = {
+  pin: "123456",
+  recoveryQuestion: "第一只宠物的名字",
+  recoveryAnswer: "Mochi the cat",
+};
+
+let userDataDir: string;
+let vaultFile: string;
+
+beforeEach(async () => {
+  userDataDir = await mkdtemp(path.join(tmpdir(), "stay-key-host-"));
+  vaultFile = path.join(userDataDir, "vault.json");
+});
+
+afterEach(async () => {
+  await rm(userDataDir, { recursive: true, force: true });
+});
 
 async function resultOf(host: ClientHost, request: unknown) {
   const response = await host.handle(request);
@@ -12,7 +37,7 @@ async function resultOf(host: ClientHost, request: unknown) {
   return response.result;
 }
 
-function fakePorts() {
+function fakePorts(now?: () => number, file = vaultFile) {
   const opened: string[] = [];
   return {
     opened,
@@ -25,7 +50,18 @@ function fakePorts() {
       openExternalUrl: async (url: string) => {
         opened.push(url);
       },
+      vaultStorage: createFileVaultStorage(file),
+      sessionStorage: createMemorySessionStorage(),
+      now,
     },
+  };
+}
+
+function restartedPorts(ports: ReturnType<typeof fakePorts>["ports"]) {
+  return {
+    ...ports,
+    vaultStorage: createFileVaultStorage(vaultFile),
+    sessionStorage: createMemorySessionStorage(),
   };
 }
 
@@ -70,23 +106,6 @@ it("只把 http/https 链接交给系统浏览器", async () => {
   expect(opened).toEqual([issuesUrl]);
 });
 
-it("保险库命令显式失败，不伪造已创建的保险库", async () => {
-  const { ports } = fakePorts();
-  const host = createClientHost(ports);
-  await host.handle({ type: "hydrate" });
-
-  const created = await host.handle({
-    type: "create-vault",
-    input: { pin: "123456", recoveryQuestion: "First pet", recoveryAnswer: "Mochi the cat" },
-  });
-
-  expect(created).toEqual({ ok: false, error: "Desktop 保险库尚未接入。" });
-  expect(await host.handle({ type: "hydrate" })).toMatchObject({
-    ok: true,
-    state: { hasVault: false, unlocked: false, entries: [] },
-  });
-});
-
 it("Desktop 不谎报当前站点与浏览器快捷键", async () => {
   const { ports } = fakePorts();
   const host = createClientHost(ports);
@@ -121,4 +140,239 @@ it("拒绝畸形请求，且不触发任何宿主能力", async () => {
     expect(await host.handle(payload)).toEqual({ ok: false, error: "请求格式不正确" });
   }
   expect(opened).toEqual([]);
+});
+
+it("创建保险库后即解锁，重启的 Desktop 读到同一保险库但保持锁定", async () => {
+  const { ports } = fakePorts();
+  const host = createClientHost(ports);
+  await host.handle({ type: "hydrate" });
+
+  const created = await host.handle({ type: "create-vault", input: onboarding });
+
+  expect(created).toMatchObject({
+    ok: true,
+    state: {
+      hasVault: true,
+      unlocked: true,
+      entries: [],
+      recoveryQuestion: onboarding.recoveryQuestion,
+    },
+  });
+
+  const restarted = createClientHost(restartedPorts(ports));
+  expect(await restarted.handle({ type: "hydrate" })).toMatchObject({
+    ok: true,
+    state: {
+      hydrated: true,
+      hasVault: true,
+      unlocked: false,
+      entries: [],
+      recoveryQuestion: onboarding.recoveryQuestion,
+    },
+  });
+});
+const entry = {
+  id: "entry-1",
+  host: "example.com",
+  username: "joe",
+  password: "s3cret",
+  tags: ["工作"],
+  updatedAt: "2026-11-29T00:00:00.000Z",
+};
+
+async function unlockedHost(ports: ReturnType<typeof fakePorts>["ports"]) {
+  const host = createClientHost(ports);
+  const created = await host.handle({ type: "create-vault", input: onboarding });
+  if (!created.ok) {
+    throw new Error(created.error);
+  }
+  return { host, sessionId: created.state.sessionId ?? "" };
+}
+
+it("重启后用正确 PIN 解锁可访问已保存的条目，错误 PIN 递减剩余次数", async () => {
+  const { ports } = fakePorts();
+  const { host, sessionId } = await unlockedHost(ports);
+  expect(await host.handle({ type: "save-entries", entries: [entry], sessionId })).toMatchObject({
+    ok: true,
+    result: true,
+  });
+  await host.handle({ type: "lock" });
+
+  const restarted = createClientHost(restartedPorts(ports));
+  await restarted.handle({ type: "hydrate" });
+
+  expect(await restarted.handle({ type: "unlock-pin", pin: "000000" })).toMatchObject({
+    ok: true,
+    result: { ok: false, reason: "wrong-secret", remainingAttempts: 4 },
+    state: { unlocked: false, entries: [] },
+  });
+  expect(await restarted.handle({ type: "unlock-pin", pin: onboarding.pin })).toMatchObject({
+    ok: true,
+    result: { ok: true },
+    state: { unlocked: true, entries: [entry] },
+  });
+});
+
+it("连续 5 次错误 PIN 后进入冷却，此时正确 PIN 也被拒绝", async () => {
+  let clock = 1_000_000;
+  const { ports } = fakePorts(() => clock);
+  const { host } = await unlockedHost(ports);
+  await host.handle({ type: "lock" });
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    expect(await host.handle({ type: "unlock-pin", pin: "000000" })).toMatchObject({
+      ok: true,
+      result: { ok: false, reason: "wrong-secret" },
+    });
+  }
+  expect(await host.handle({ type: "unlock-pin", pin: "000000" })).toMatchObject({
+    ok: true,
+    result: { ok: false, reason: "cooldown", cooldownUntil: clock + 30 * 60 * 1000 },
+  });
+
+  expect(await host.handle({ type: "unlock-pin", pin: onboarding.pin })).toMatchObject({
+    ok: true,
+    result: { ok: false, reason: "cooldown" },
+    state: { unlocked: false, entries: [] },
+  });
+
+  clock += 30 * 60 * 1000;
+  expect(await host.handle({ type: "unlock-pin", pin: onboarding.pin })).toMatchObject({
+    ok: true,
+    result: { ok: true },
+    state: { unlocked: true },
+  });
+});
+
+const secondEntry = { ...entry, id: "entry-2", host: "example.org", username: "jane" };
+
+it("恢复答案解锁后重设 PIN，全部条目保留且旧 PIN 失效", async () => {
+  const { ports } = fakePorts();
+  const { host, sessionId } = await unlockedHost(ports);
+  await host.handle({ type: "save-entries", entries: [entry, secondEntry], sessionId });
+  await host.handle({ type: "lock" });
+
+  expect(
+    await host.handle({ type: "unlock-recovery", answer: onboarding.recoveryAnswer }),
+  ).toMatchObject({
+    ok: true,
+    result: { ok: true },
+    state: { unlocked: true, entries: [entry, secondEntry] },
+  });
+  expect(await host.handle({ type: "reset-pin", pin: "654321" })).toMatchObject({
+    ok: true,
+    result: true,
+    state: { unlocked: true, entries: [entry, secondEntry] },
+  });
+  await host.handle({ type: "lock" });
+
+  expect(await host.handle({ type: "unlock-pin", pin: onboarding.pin })).toMatchObject({
+    ok: true,
+    result: { ok: false, reason: "wrong-secret" },
+  });
+
+  const restarted = createClientHost(restartedPorts(ports));
+  await restarted.handle({ type: "hydrate" });
+  expect(await restarted.handle({ type: "unlock-pin", pin: "654321" })).toMatchObject({
+    ok: true,
+    result: { ok: true },
+    state: { unlocked: true, entries: [entry, secondEntry] },
+  });
+});
+
+it("更换恢复问题与答案后旧答案失效，条目不受影响", async () => {
+  const { ports } = fakePorts();
+  const { host, sessionId } = await unlockedHost(ports);
+  await host.handle({ type: "save-entries", entries: [entry], sessionId });
+
+  expect(
+    await host.handle({
+      type: "update-recovery",
+      question: "母亲的名字",
+      answer: "A different answer",
+    }),
+  ).toMatchObject({ ok: true, result: true });
+  await host.handle({ type: "lock" });
+
+  expect(
+    await host.handle({ type: "unlock-recovery", answer: onboarding.recoveryAnswer }),
+  ).toMatchObject({ ok: true, result: { ok: false, reason: "wrong-secret" } });
+  expect(
+    await host.handle({ type: "unlock-recovery", answer: "A different answer" }),
+  ).toMatchObject({
+    ok: true,
+    result: { ok: true },
+    state: { unlocked: true, entries: [entry], recoveryQuestion: "母亲的名字" },
+  });
+});
+
+it("手动锁定、系统锁屏与空闲锁定都清除秘密并拒绝后续操作", async () => {
+  for (const trigger of ["user", "system", "idle"] as const) {
+    let clock = 1_000_000;
+    const { ports } = fakePorts(() => clock, path.join(userDataDir, `${trigger}.json`));
+    const { host, sessionId } = await unlockedHost(ports);
+    await host.handle({ type: "save-entries", entries: [entry], sessionId });
+    await host.handle({ type: "update-settings", partial: { idleLockMs: 60_000 } });
+    const events: ClientEvent[] = [];
+    host.subscribe((event) => events.push(event));
+
+    if (trigger === "user") {
+      await host.handle({ type: "lock" });
+    } else if (trigger === "system") {
+      await host.lock("system");
+    } else {
+      clock += 60_000;
+      expect(await host.checkIdleLock()).toBe(true);
+    }
+
+    expect(events.at(-1)).toMatchObject({
+      revision: expect.any(Number),
+      state: { unlocked: false, entries: [], lockReason: trigger },
+    });
+    expect(await host.handle({ type: "is-authorized", sessionId })).toMatchObject({
+      ok: true,
+      result: false,
+    });
+    expect(
+      await host.handle({ type: "save-entries", entries: [secondEntry], sessionId }),
+    ).toMatchObject({ ok: true, result: false });
+
+    const locked = await host.handle({ type: "hydrate" });
+    expect(locked).toMatchObject({
+      ok: true,
+      state: { hasVault: true, unlocked: false, entries: [], lockReason: trigger },
+    });
+    expect(locked.ok && locked.state.sessionId).toBeUndefined();
+  }
+});
+
+it("解锁会话只存在于进程内存，磁盘上没有明文秘密", async () => {
+  const { ports } = fakePorts();
+  const { host, sessionId } = await unlockedHost(ports);
+  await host.handle({ type: "save-entries", entries: [entry], sessionId });
+
+  expect(await readdir(userDataDir)).toEqual(["vault.json"]);
+  const contents = await readFile(vaultFile, "utf8");
+  expect(contents).not.toContain(entry.password);
+  expect(contents).not.toContain(entry.username);
+  expect(contents).not.toContain(sessionId);
+});
+
+it("已有保险库时拒绝再次创建，权威数据不被覆盖", async () => {
+  const { ports } = fakePorts();
+  const { host, sessionId } = await unlockedHost(ports);
+  await host.handle({ type: "save-entries", entries: [entry], sessionId });
+  await host.handle({ type: "lock" });
+
+  expect(
+    await host.handle({ type: "create-vault", input: { ...onboarding, pin: "999999" } }),
+  ).toMatchObject({ ok: false });
+
+  const restarted = createClientHost(restartedPorts(ports));
+  await restarted.handle({ type: "hydrate" });
+  expect(await restarted.handle({ type: "unlock-pin", pin: onboarding.pin })).toMatchObject({
+    ok: true,
+    result: { ok: true },
+    state: { entries: [entry] },
+  });
 });
