@@ -15,7 +15,7 @@ import {
   setPendingMasterPassword,
   takePendingMasterPassword,
 } from "@/shared/onboarding/onboarding-draft";
-import { useSessionStore } from "@/shared/session/session-store";
+import { sessionStamp, useSessionStore } from "@/shared/session/session-store";
 import { createVault } from "@/shared/vault/vault";
 import { BrandHeader } from "../components/app-header";
 import { panelPaths } from "../paths";
@@ -46,6 +46,7 @@ export function RecoveryQuestionScreen() {
       return;
     }
 
+    const stamp = sessionStamp();
     setPending(true);
     setError(undefined);
     try {
@@ -55,11 +56,10 @@ export function RecoveryQuestionScreen() {
         recoveryAnswer: answer,
       });
       clearPendingMasterPassword();
-      void setUnlockedSession({
-        dek,
-        vault,
-        payload: { entries: [] },
-      });
+      if (!(await setUnlockedSession({ dek, vault, payload: { entries: [] } }, stamp))) {
+        await useSessionStore.getState().hydrate();
+        return;
+      }
       toast.success("保险库已就绪");
     } catch (caught) {
       setPendingMasterPassword(masterPassword);

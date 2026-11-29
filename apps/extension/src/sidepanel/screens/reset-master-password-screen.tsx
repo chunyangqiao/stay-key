@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { isValidMasterPin } from "@stay-key/core";
 import { getErrorMessage } from "@/shared/error-message";
-import { useSessionStore } from "@/shared/session/session-store";
+import { sessionIsCurrent, sessionStamp, useSessionStore } from "@/shared/session/session-store";
 import { resetMasterPassword } from "@/shared/vault/vault";
 import { BrandHeader } from "../components/app-header";
 import { panelPaths } from "../paths";
@@ -17,9 +17,9 @@ import { Screen, ScreenBody } from "../components/screen";
 export function ResetMasterPasswordScreen() {
   const dek = useSessionStore((state) => state.dek);
   const vault = useSessionStore((state) => state.vault);
-  const payload = useSessionStore((state) => state.payload);
   const navigate = useNavigate();
-  const setUnlockedSession = useSessionStore((state) => state.setUnlockedSession);
+  const applyVault = useSessionStore((state) => state.applyVault);
+  const touchActivity = useSessionStore((state) => state.touchActivity);
 
   const [password, setPassword] = React.useState("");
   const [error, setError] = React.useState<string | undefined>();
@@ -28,7 +28,8 @@ export function ResetMasterPasswordScreen() {
   const canSubmit = Boolean(dek && vault) && isValidMasterPin(password) && !pending;
 
   async function handleSave() {
-    if (!dek || !vault) {
+    const stamp = sessionStamp();
+    if (!dek || !vault || !sessionIsCurrent(stamp)) {
       setError("会话已失效，请重新找回。");
       return;
     }
@@ -40,16 +41,17 @@ export function ResetMasterPasswordScreen() {
     setPending(true);
     setError(undefined);
     try {
-      const nextVault = await resetMasterPassword({
-        dek,
-        vault,
-        masterPassword: password,
-      });
-      await setUnlockedSession({
-        dek,
-        vault: nextVault,
-        payload: payload ?? { entries: [] },
-      });
+      const nextVault = await resetMasterPassword({ dek, vault, masterPassword: password }, () =>
+        sessionIsCurrent(stamp),
+      );
+      if (!nextVault || !applyVault(nextVault, stamp)) {
+        setError("会话已失效，请重新找回。");
+        return;
+      }
+      await touchActivity();
+      if (!sessionIsCurrent(stamp)) {
+        return;
+      }
       void navigate(panelPaths.home, { replace: true });
       toast.success("主密码已更新");
     } catch (caught) {

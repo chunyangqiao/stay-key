@@ -85,6 +85,41 @@ describe("vault service", () => {
     expect((await service.unlockWithMasterPassword("123456")).ok).toBe(true);
   });
 
+  it("preserves recovery attempt counts and cooldown without blocking PIN unlock", async () => {
+    let clock = 1_000_000;
+    const storage = memoryStorage();
+    const service = createVaultService(storage, () => clock);
+    await service.createVault(credentials);
+
+    for (const remainingAttempts of [4, 3, 2, 1]) {
+      expect(await service.unlockWithRecoveryAnswer("wrong answer")).toMatchObject({
+        ok: false,
+        reason: "wrong-secret",
+        remainingAttempts,
+      });
+    }
+    const cooldownUntil = clock + COOLDOWN_MS;
+    expect(await service.unlockWithRecoveryAnswer("wrong answer")).toMatchObject({
+      ok: false,
+      reason: "cooldown",
+      cooldownUntil,
+    });
+    expect(await service.unlockWithMasterPassword(credentials.masterPassword)).toMatchObject({
+      ok: true,
+    });
+    expect(await service.unlockWithRecoveryAnswer(credentials.recoveryAnswer)).toMatchObject({
+      ok: false,
+      reason: "cooldown",
+      cooldownUntil,
+    });
+
+    clock = cooldownUntil;
+    expect(await service.unlockWithRecoveryAnswer(credentials.recoveryAnswer)).toMatchObject({
+      ok: true,
+      vault: { recoveryFailCount: 0, recoveryCooldownUntil: undefined },
+    });
+  });
+
   it("recovers with the answer, keeps entries, and accepts a new PIN only", async () => {
     const storage = memoryStorage();
     const service = createVaultService(storage);

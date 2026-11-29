@@ -9,8 +9,12 @@ import {
   type EntryFileIssue,
   type ImportPlan,
 } from "@stay-key/core";
-import { sessionIsCurrent, sessionStamp, useSessionStore } from "@/shared/session/session-store";
-import { saveVaultPayload } from "@/shared/vault/vault";
+import {
+  saveSessionPayload,
+  sessionIsCurrent,
+  sessionStamp,
+  useSessionStore,
+} from "@/shared/session/session-store";
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { SectionLabel } from "../components/screen";
 import { isPickerAbort, readEntryFile, writeEntryFile } from "../entry-file-client";
@@ -71,6 +75,9 @@ export function SettingsEntryFileSection() {
   async function startImport() {
     await withBusy(async () => {
       const stamp = sessionStamp();
+      if (!sessionIsCurrent(stamp)) {
+        return;
+      }
       try {
         const text = await readEntryFile();
         if (!sessionIsCurrent(stamp)) {
@@ -127,21 +134,11 @@ export function SettingsEntryFileSection() {
     const plan = dialog.plan;
     await withBusy(async () => {
       const stamp = sessionStamp();
-      const { dek, vault } = useSessionStore.getState();
-      if (!sessionIsCurrent(stamp) || !dek || !vault) {
-        setDialog(undefined);
-        return;
-      }
       try {
-        const nextPayload = { entries: plan.entries };
-        const nextVault = await saveVaultPayload(dek, vault, nextPayload, () =>
-          sessionIsCurrent(stamp),
-        );
-        if (!nextVault || !sessionIsCurrent(stamp)) {
+        if (!(await saveSessionPayload({ entries: plan.entries }, stamp))) {
           setDialog(undefined);
           return;
         }
-        useSessionStore.getState().applyPayload(nextPayload, nextVault);
         toast.message(importSuccessMessage(plan));
         setDialog(undefined);
       } catch {

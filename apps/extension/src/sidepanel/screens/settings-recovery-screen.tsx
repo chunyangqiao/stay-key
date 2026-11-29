@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { RECOVERY_ANSWER_MIN_LENGTH } from "@stay-key/core";
 import { getErrorMessage } from "@/shared/error-message";
-import { useSessionStore } from "@/shared/session/session-store";
+import { sessionIsCurrent, sessionStamp, useSessionStore } from "@/shared/session/session-store";
 import { updateRecoveryCredentials } from "@/shared/vault/vault";
 import { AppHeader } from "../components/app-header";
 import { panelPaths } from "../paths";
@@ -42,7 +42,8 @@ export function SettingsRecoveryScreen() {
     !pending;
 
   async function handleSave() {
-    if (!dek || !vault) {
+    const stamp = sessionStamp();
+    if (!dek || !vault || !sessionIsCurrent(stamp)) {
       setError("会话已失效，请重新解锁后再试。");
       return;
     }
@@ -50,13 +51,14 @@ export function SettingsRecoveryScreen() {
     setPending(true);
     setError(undefined);
     try {
-      const next = await updateRecoveryCredentials({
-        dek,
-        vault,
-        recoveryQuestion: question,
-        recoveryAnswer: answer,
-      });
-      applyVault(next);
+      const next = await updateRecoveryCredentials(
+        { dek, vault, recoveryQuestion: question, recoveryAnswer: answer },
+        () => sessionIsCurrent(stamp),
+      );
+      if (!next || !applyVault(next, stamp)) {
+        setError("会话已失效，请重新解锁后再试。");
+        return;
+      }
       setAnswer("");
       setAcceptedRisk(false);
       toast.success("安全提示问题已更新");

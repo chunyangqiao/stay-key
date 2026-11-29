@@ -5,7 +5,7 @@ import { useNavigate } from "react-router";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useSessionStore } from "@/shared/session/session-store";
+import { sessionStamp, useSessionStore } from "@/shared/session/session-store";
 import { unlockWithRecoveryAnswer } from "@/shared/vault/vault";
 import { BrandHeader } from "../components/app-header";
 import { clearStagedAppPath, panelPaths, stageAppPath } from "../paths";
@@ -36,6 +36,7 @@ export function RecoverScreen() {
   const coolingDown = cooldownUntil !== undefined && cooldownUntil > Date.now();
 
   async function handleVerify() {
+    const stamp = sessionStamp();
     setPending(true);
     setError(undefined);
     try {
@@ -43,14 +44,9 @@ export function RecoverScreen() {
       if (result.ok) {
         setAnswer("");
         stageAppPath(panelPaths.reset);
-        try {
-          await setUnlockedSession({
-            dek: result.dek,
-            vault: result.vault,
-            payload: result.payload,
-          });
-        } catch {
+        if (!(await setUnlockedSession(result, stamp))) {
           clearStagedAppPath();
+          setError("会话已失效，请重新找回。");
         }
         return;
       }
@@ -71,6 +67,9 @@ export function RecoverScreen() {
       }
 
       setError("未找到保险库。");
+    } catch {
+      clearStagedAppPath();
+      setError("无法验证答案，请重试。");
     } finally {
       setPending(false);
     }
