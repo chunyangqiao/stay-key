@@ -4,3 +4,7 @@ packages:
   - packages/*
 allowBuilds:
   agent-browser: true
+  electron: true
+# Electron Forge's system check demands an explicit hoist pattern. This is pnpm's own default.
+hoistPattern:
+  - "*"

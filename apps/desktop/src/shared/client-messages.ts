@@ -1,0 +1,42 @@
+import type {
+  StayKeyAppInfo,
+  StayKeyClient,
+  StayKeyState,
+  UnlockOutcome,
+} from "@stay-key/ui/client";
+
+export const CLIENT_REQUEST_CHANNEL = "stay-key:client-request";
+
+export type ClientRequest =
+  | { type: "hydrate" }
+  | { type: "create-vault"; input: Parameters<StayKeyClient["createVault"]>[0] }
+  | { type: "unlock-pin"; pin: string }
+  | { type: "unlock-recovery"; answer: string }
+  | { type: "lock" }
+  | { type: "touch-activity" }
+  | { type: "check-idle-lock" }
+  | {
+      type: "save-entries";
+      entries: Parameters<StayKeyClient["saveEntries"]>[0];
+      sessionId: string;
+    }
+  | { type: "update-settings"; partial: Parameters<StayKeyClient["updateSettings"]>[0] }
+  | { type: "reset-pin"; pin: string }
+  | { type: "update-recovery"; question: string; answer: string }
+  | { type: "is-authorized"; sessionId: string }
+  | { type: "copy-text"; value: string }
+  | { type: "get-active-host" }
+  | { type: "get-app-info" }
+  | { type: "get-action-shortcut" }
+  | { type: "open-shortcuts" }
+  | { type: "open-url"; url: string };
+
+export type ClientResult = UnlockOutcome | boolean | string | StayKeyAppInfo | undefined;
+
+export type ClientResponse =
+  | { ok: true; state: StayKeyState; result?: ClientResult; revision: number }
+  | { ok: false; error: string };
+
+export type StayKeyBridge = {
+  request(request: ClientRequest): Promise<ClientResponse>;
+};

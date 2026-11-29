@@ -1,0 +1,20 @@
+{
+  "overrides": [
+    {
+      "files": ["src/renderer/**", "src/shared/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["electron", "electron/*", "node", "node:*"],
+                "message": "Electron and Node APIs belong in the Desktop main and preload adapters."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

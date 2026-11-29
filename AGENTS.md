@@ -15,11 +15,11 @@
 
 ## Environment Requirements
 
-- Node.js >=22.12.0 (the minimum declared by electron 45.0.0 `engines.node`). The pnpm version is pinned by `packageManager` in `package.json`.
+- Node.js >=22.13.0 (the minimum declared by `@electron-forge/cli` 8 `engines.node`). The pnpm version is pinned by `packageManager` in `package.json`.
 
 ## Project Map
 
-Stay Key is a pnpm workspace (`apps/*`, `packages/*`). The root `stay-key` package is the product version anchor: Changesets keeps it, `@stay-key/core`, `@stay-key/ui`, `@stay-key/assets`, and `@stay-key/extension` in one `fixed` group. Today the workspace has four packages; the planned `apps/desktop` and `packages/protocol` and their boundaries are in `docs/adr/0006-monorepo-package-boundaries.md`.
+Stay Key is a pnpm workspace (`apps/*`, `packages/*`). The root `stay-key` package is the product version anchor: Changesets keeps it, `@stay-key/core`, `@stay-key/ui`, `@stay-key/assets`, `@stay-key/extension`, and `@stay-key/desktop` in one `fixed` group. Today the workspace has five packages; the planned `packages/protocol` and its boundaries are in `docs/adr/0006-monorepo-package-boundaries.md`.
 
 - `packages/core` (`@stay-key/core`) holds the platform-independent vault v1 schema, crypto, and `createVaultService(storage)`. It must not import Chrome, DOM, or Electron APIs; clients inject a `VaultStorage` adapter. Its tests run in Node.
 - `packages/ui` (`@stay-key/ui`) holds the platform-neutral `StayKeyClient` contract and shared business pages. It must not import Chrome, Electron, or platform global APIs; hosts inject a client implementation. Its tests run in jsdom.
@@ -29,6 +29,12 @@ Stay Key is a pnpm workspace (`apps/*`, `packages/*`). The root `stay-key` packa
   - `src/background` is the service worker for session and messaging.
   - `src/shared` holds modules used by more than one context, including the Chrome storage adapter that binds `@stay-key/core` (`src/shared/vault`).
   - `tests/` holds every Vitest file. Name a file `*.test.ts` and import the module under test with a relative path into `src/`.
+- `apps/desktop` (`@stay-key/desktop`) is the Electron Forge Vite app. Paths below are relative to it.
+  - `src/main` owns the window, tray lifecycle, and the request host behind `ipcMain`.
+  - `src/preload` exposes only the narrow `stayKey` bridge; the renderer runs sandboxed with `contextIsolation` and no Node integration.
+  - `src/renderer` mounts the shared UI and implements `StayKeyClient` over that bridge.
+  - `src/shared` holds the request/response contract that main, preload, and renderer all import. It must not import Electron or Node APIs.
+  - `tests/` holds every Vitest file, named `*.test.ts`, importing through the `@/` alias.
 
 Sidepanel does not import `src/background`. Put a module that more than one context imports in `src/shared`. Files under `src/` prefer the `@/` alias for project imports; import shared vault code from `@stay-key/core`, not by copying it. Consume workspace packages through their declared exports (package imports or `import.meta.resolve`), never by hardcoding `node_modules` paths.
 

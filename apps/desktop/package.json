@@ -1,0 +1,45 @@
+{
+  "name": "@stay-key/desktop",
+  "version": "0.2.0",
+  "description": "Save accounts, passwords, and other secrets on this computer. Generate strong random passwords when you need one",
+  "private": true,
+  "type": "module",
+  "main": ".vite/build/main.cjs",
+  "scripts": {
+    "dev": "electron-forge start",
+    "build": "tsc -b && electron-forge package && node ../../scripts/check-desktop-assets.mjs",
+    "typecheck": "tsc -b",
+    "lint": "oxlint --deny-warnings src tests && oxfmt --check src tests",
+    "lint:fix": "oxlint --fix src tests && oxfmt --write src tests",
+    "fmt": "oxfmt --write src tests",
+    "fmt:check": "oxfmt --check src tests",
+    "test": "vitest run"
+  },
+  "author": "Joe <chunyangqiao91@gmail.com>",
+  "license": "MIT",
+  "devDependencies": {
+    "@electron-forge/cli": "^8.0.1",
+    "@electron-forge/plugin-vite": "^8.0.1",
+    "@electron-forge/shared-types": "^8.0.1",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/node": "^26.6.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "electron": "^45.5.0",
+    "jsdom": "^29.1.1",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5",
+    "vitest": "^5.0.5"
+  },
+  "dependencies": {
+    "@stay-key/assets": "workspace:*",
+    "@stay-key/core": "workspace:*",
+    "@stay-key/ui": "workspace:*",
+    "next-themes": "^0.4.6",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  }
+}
