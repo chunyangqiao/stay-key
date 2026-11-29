@@ -10,8 +10,12 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { RECOVERY_ANSWER_MIN_LENGTH } from "@stay-key/core";
 import { getErrorMessage } from "@/shared/error-message";
-import { sessionIsCurrent, sessionStamp, useSessionStore } from "@/shared/session/session-store";
-import { updateRecoveryCredentials } from "@/shared/vault/vault";
+import {
+  sessionIsCurrent,
+  sessionStamp,
+  updateSessionRecoveryCredentials,
+  useSessionStore,
+} from "@/shared/session/session-store";
 import { AppHeader } from "../components/app-header";
 import { panelPaths } from "../paths";
 import { Screen, ScreenBody } from "../components/screen";
@@ -20,7 +24,6 @@ export function SettingsRecoveryScreen() {
   const navigate = useNavigate();
   const dek = useSessionStore((state) => state.dek);
   const vault = useSessionStore((state) => state.vault);
-  const applyVault = useSessionStore((state) => state.applyVault);
 
   const currentQuestion = vault?.recoveryQuestion ?? "";
   const [question, setQuestion] = React.useState(currentQuestion);
@@ -51,12 +54,11 @@ export function SettingsRecoveryScreen() {
     setPending(true);
     setError(undefined);
     try {
-      const next = await updateRecoveryCredentials(
-        { dek, vault, recoveryQuestion: question, recoveryAnswer: answer },
-        () => sessionIsCurrent(stamp),
-      );
-      if (!next || !applyVault(next, stamp)) {
+      if (!(await updateSessionRecoveryCredentials(question, answer))) {
         setError("会话已失效，请重新解锁后再试。");
+        return;
+      }
+      if (!sessionIsCurrent(stamp)) {
         return;
       }
       setAnswer("");

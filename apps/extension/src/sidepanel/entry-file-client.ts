@@ -59,10 +59,10 @@ export async function readEntryFile(): Promise<string> {
 
 export async function writeEntryFile(
   contents: string,
-  stillCurrent: () => boolean,
+  stillCurrent: () => boolean | Promise<boolean>,
   picker: SavePicker | Window,
 ): Promise<boolean> {
-  if (!stillCurrent()) {
+  if (!(await stillCurrent())) {
     return false;
   }
   if (!("showSaveFilePicker" in picker) || typeof picker.showSaveFilePicker !== "function") {
@@ -76,7 +76,7 @@ export async function writeEntryFile(
       types: [jsonPickerType],
     });
   } catch (error) {
-    if (isPickerAbort(error) || !stillCurrent()) {
+    if (isPickerAbort(error) || !(await stillCurrent())) {
       return false;
     }
     throw error;

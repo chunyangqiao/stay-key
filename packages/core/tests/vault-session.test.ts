@@ -141,7 +141,7 @@ it("does not restore the session when a lock races with an activity write", asyn
   expect(await storage.read()).toBeUndefined();
 });
 
-it("discards a session write overtaken by an external lock notification", async () => {
+it("discards a session write overtaken by a local lock", async () => {
   const storage = memorySessionStorage();
   const session = createVaultSession(storage, async () => legacyVaultV1);
   const dek = await generateDek();
@@ -158,10 +158,60 @@ it("discards a session write overtaken by an external lock notification", async 
     session.stamp(),
   );
   await writing.promise;
-  session.invalidate();
+  const locking = session.lock();
   resume.resolve();
 
   expect(await unlocking).toBe(false);
+  await locking;
   expect(await storage.read()).toBeUndefined();
   expect(session.getState().unlocked).toBe(false);
 });
+
+it("ignores an earlier removal notification while a new unlock is starting or already active", async () => {
+  let time = 10_000;
+  const storage = memorySessionStorage();
+  const session = createVaultSession(
+    storage,
+    async () => legacyVaultV1,
+    () => time,
+  );
+  const dek = await generateDek();
+  const unlocked = { dek, vault: legacyVaultV1, payload: { entries: [] } };
+  await session.setUnlockedSession(unlocked, session.stamp());
+  await session.lock();
+
+  const stamp = session.stamp();
+  expect(session.observeRemoval(10_000)).toBe(false);
+  time += 1;
+  expect(await session.setUnlockedSession(unlocked, stamp)).toBe(true);
+  expect(session.observeRemoval(10_000)).toBe(false);
+  expect(session.isCurrent(stamp)).toBe(true);
+});
+
+it.each(["removed", "replaced"])(
+  "denies operations for a %s session before the removal is observed",
+  async (change) => {
+    let time = 10_000;
+    const storage = memorySessionStorage();
+    const readVault = async () => legacyVaultV1;
+    const panel = createVaultSession(storage, readVault, () => time);
+    const otherContext = createVaultSession(storage, readVault, () => time);
+    const stamp = panel.stamp();
+    const dek = await generateDek();
+    const unlocked = { dek, vault: legacyVaultV1, payload: { entries: [] } };
+    await panel.setUnlockedSession(unlocked, stamp);
+    await otherContext.lock();
+    if (change === "replaced") {
+      time += 1;
+      await otherContext.setUnlockedSession(unlocked, otherContext.stamp());
+    }
+    expect(panel.isCurrent(stamp)).toBe(true);
+
+    const result = await panel.runUnlocked(stamp, async () => {
+      throw new Error("this operation must not run");
+    });
+    expect(result).toBeUndefined();
+    expect(panel.isCurrent(stamp)).toBe(false);
+    expect((await storage.read())?.unlockedAt).toBe(change === "replaced" ? time : undefined);
+  },
+);

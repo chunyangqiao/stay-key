@@ -7,8 +7,12 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { isValidMasterPin } from "@stay-key/core";
 import { getErrorMessage } from "@/shared/error-message";
-import { sessionIsCurrent, sessionStamp, useSessionStore } from "@/shared/session/session-store";
-import { resetMasterPassword } from "@/shared/vault/vault";
+import {
+  resetSessionPin,
+  sessionIsCurrent,
+  sessionStamp,
+  useSessionStore,
+} from "@/shared/session/session-store";
 import { BrandHeader } from "../components/app-header";
 import { panelPaths } from "../paths";
 import { MasterPinOtp } from "../components/master-pin-otp";
@@ -18,7 +22,6 @@ export function ResetMasterPasswordScreen() {
   const dek = useSessionStore((state) => state.dek);
   const vault = useSessionStore((state) => state.vault);
   const navigate = useNavigate();
-  const applyVault = useSessionStore((state) => state.applyVault);
   const touchActivity = useSessionStore((state) => state.touchActivity);
 
   const [password, setPassword] = React.useState("");
@@ -41,11 +44,11 @@ export function ResetMasterPasswordScreen() {
     setPending(true);
     setError(undefined);
     try {
-      const nextVault = await resetMasterPassword({ dek, vault, masterPassword: password }, () =>
-        sessionIsCurrent(stamp),
-      );
-      if (!nextVault || !applyVault(nextVault, stamp)) {
+      if (!(await resetSessionPin(password))) {
         setError("会话已失效，请重新找回。");
+        return;
+      }
+      if (!sessionIsCurrent(stamp)) {
         return;
       }
       await touchActivity();

@@ -4,6 +4,19 @@ import { readPersistedVault } from "../vault/vault-storage";
 
 const SESSION_KEY = "stay-key.unlocked-session";
 
+function unlockTime(record: unknown): number | undefined {
+  if (
+    typeof record === "object" &&
+    record !== null &&
+    "unlockedAt" in record &&
+    typeof record.unlockedAt === "number" &&
+    Number.isFinite(record.unlockedAt)
+  ) {
+    return record.unlockedAt;
+  }
+  return undefined;
+}
+
 export const chromeSessionStorage: VaultSessionStorage = {
   runExclusive: (action) => navigator.locks.request(SESSION_KEY, action),
   async read() {
@@ -21,7 +34,11 @@ export const chromeSessionStorage: VaultSessionStorage = {
       typeof record.lastActivityAt === "number" &&
       Number.isFinite(record.lastActivityAt)
     ) {
-      return { dekRaw: record.dekRaw, lastActivityAt: record.lastActivityAt };
+      return {
+        dekRaw: record.dekRaw,
+        lastActivityAt: record.lastActivityAt,
+        unlockedAt: unlockTime(record),
+      };
     }
     console.warn("Discarding an invalid unlocked vault session.");
     await chrome.storage.session.remove(SESSION_KEY);
@@ -37,11 +54,13 @@ export const chromeSessionStorage: VaultSessionStorage = {
 
 export const chromeVaultSession = createVaultSession(chromeSessionStorage, readPersistedVault);
 
-export function watchChromeSessionRemoval(onRemoval: () => void): () => void {
+export function watchChromeSessionRemoval(
+  onRemoval: (unlockedAt: number | undefined) => void,
+): () => void {
   const listener = (changes: Record<string, chrome.storage.StorageChange>) => {
     const change = changes[SESSION_KEY];
     if (change?.oldValue !== undefined && change.newValue === undefined) {
-      onRemoval();
+      onRemoval(unlockTime(change.oldValue));
     }
   };
   chrome.storage.session.onChanged.addListener(listener);
