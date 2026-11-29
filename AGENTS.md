@@ -7,15 +7,17 @@
 - Before making code changes, read the relevant code and the most recent constraints, and follow the nearest `AGENTS.md` in the directory tree.  
 - Keep changes focused. Do not slip in unrelated refactors along the way.  
   
-## Linting and formatting  
-  
+## Checks and builds
+
 - After making code changes, run `pnpm lint:fix` at the repo root (or `pnpm --filter <package> lint:fix`). It also formats the package, so no separate `pnpm fmt` is needed.
 - Before finishing, run `pnpm lint` (warnings fail the check) and `pnpm typecheck`.
 - CI runs those checks and `pnpm test` on every pull request; the pre-commit hook only formats and lints staged files.
+- Run long builds unpiped so their progress stays visible; a pipe such as `| tail` buffers everything until the command exits, which reads as a hang.
 
 ## Environment Requirements
 
 - Node.js >=22.13.0 (the minimum declared by `@electron-forge/cli` 8 `engines.node`). The pnpm version is pinned by `packageManager` in `package.json`.
+- `electron-forge package` downloads the Electron binary while its spinner reads `Copying files`, so a stall there is the network rather than disk. On a slow GitHub link, build with `ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/`.
 
 ## Project Map
 
