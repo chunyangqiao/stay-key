@@ -1,11 +1,13 @@
 ---
 name: ui-design
-description: Author a DESIGN.md design system, edit Tailwind CSS v4 tokens, and adjust existing shadcn components. Use when creating or revising DESIGN.md, design tokens, theme variables, or shadcn component styling, or for a read-only visual audit. Require the Tailwind CSS entry and the base component directory before editing project code. Preserve existing token names, color formats, and component APIs.
+description: Use when defining or changing a visual system in DESIGN.md, editing Tailwind CSS v4 design tokens or theme variables, styling existing shadcn components, or performing a read-only visual audit. Handle copy-only edits as ordinary documentation or UI copy changes.
 ---
 
 # UI Design
 
 This skill writes a DESIGN.md design system and applies the design references to two edits in the user's project: Design Tokens in the Tailwind CSS entry, and styling adjustments to existing shadcn components. The principles inform those decisions; they are not a checklist of universal style laws. Existing product conventions and explicit user direction take precedence.
+
+Terminology and other copy-only edits, including in `DESIGN.md`, follow the project's regular editing workflow rather than this visual design workflow.
 
 ## Required paths
 
