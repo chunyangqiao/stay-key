@@ -36,7 +36,7 @@ Stay Key is a pnpm workspace (`apps/*`, `packages/*`). The root `stay-key` packa
   - `src/preload` exposes only the narrow `stayKey` bridge; the renderer runs sandboxed with `contextIsolation` and no Node integration.
   - `src/renderer` mounts the shared UI and implements `StayKeyClient` over that bridge.
   - `src/shared` holds the request/response contract that main, preload, and renderer all import. It must not import Electron or Node APIs.
-  - `tests/` holds every Vitest file, named `*.test.ts`, importing through the `@/` alias.
+  - `tests/` holds every Vitest file, named `*.test.ts` or `*.test.tsx`, importing through the `@/` alias. Node tests run in the main tsconfig project; `.tsx` integration tests run in jsdom under `tsconfig.integration.json`.
 
 Sidepanel does not import `src/background`. Put a module that more than one context imports in `src/shared`. Files under `src/` prefer the `@/` alias for project imports; import shared vault code from `@stay-key/core`, not by copying it. Consume workspace packages through their declared exports (package imports or `import.meta.resolve`), never by hardcoding `node_modules` paths.
 
