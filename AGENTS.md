@@ -19,14 +19,16 @@
 
 ## Project Map
 
-Stay Key is a pnpm workspace (`apps/*`, `packages/*`). The root `stay-key` package is the product version anchor: Changesets keeps it, `@stay-key/core`, and `@stay-key/extension` in one `fixed` group. `packages/core` (`@stay-key/core`) holds the platform-independent vault v1 schema, crypto, and `createVaultService(storage)`; it must not import Chrome, DOM, or Electron APIs, and clients inject a `VaultStorage` adapter. `apps/extension` is the Manifest V3 Chrome extension; the paths below are relative to it.
+Stay Key is a pnpm workspace (`apps/*`, `packages/*`). The root `stay-key` package is the product version anchor: Changesets keeps it, `@stay-key/core`, and `@stay-key/extension` in one `fixed` group. Today the workspace has two packages; the planned `apps/desktop`, `packages/ui`, `packages/protocol`, and `packages/assets` and their boundaries are in `docs/adr/0006-monorepo-package-boundaries.md`.
 
-- `src/sidepanel` is the side panel for managing vault entries.
-- `src/background` is the service worker for session and messaging.
-- `src/shared` holds modules used by more than one context, including the Chrome storage adapter that binds `@stay-key/core` (`src/shared/vault`).
-- `tests/` holds every Vitest file. Name a file `*.test.ts` and import the module under test with a relative path into `src/`.
+- `packages/core` (`@stay-key/core`) holds the platform-independent vault v1 schema, crypto, and `createVaultService(storage)`. It must not import Chrome, DOM, or Electron APIs; clients inject a `VaultStorage` adapter. Its tests run in Node.
+- `apps/extension` (`@stay-key/extension`) is the Manifest V3 Chrome extension. Paths below are relative to it.
+  - `src/sidepanel` is the side panel for managing vault entries.
+  - `src/background` is the service worker for session and messaging.
+  - `src/shared` holds modules used by more than one context, including the Chrome storage adapter that binds `@stay-key/core` (`src/shared/vault`).
+  - `tests/` holds every Vitest file. Name a file `*.test.ts` and import the module under test with a relative path into `src/`.
 
-Sidepanel does not import `src/background`. Put a module that more than one context imports in `src/shared`. Files under `src/` prefer the `@/` alias for project imports.
+Sidepanel does not import `src/background`. Put a module that more than one context imports in `src/shared`. Files under `src/` prefer the `@/` alias for project imports; import shared vault code from `@stay-key/core`, not by copying it.
 
 ## User-State Safety  
   
