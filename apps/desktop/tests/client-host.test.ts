@@ -4,7 +4,9 @@ import path from "node:path";
 
 import { afterEach, beforeEach, expect, it } from "vitest";
 
+import { createVaultService } from "@stay-key/core";
 import { createClientHost } from "@/main/client-host";
+import { createPreferencesStorage } from "@/main/preferences-storage";
 import { createMemorySessionStorage } from "@/main/session-storage";
 import { createFileVaultStorage } from "@/main/vault-storage";
 
@@ -19,10 +21,12 @@ const onboarding = {
 
 let userDataDir: string;
 let vaultFile: string;
+let preferencesFile: string;
 
 beforeEach(async () => {
   userDataDir = await mkdtemp(path.join(tmpdir(), "stay-key-host-"));
   vaultFile = path.join(userDataDir, "vault.json");
+  preferencesFile = path.join(userDataDir, "preferences.json");
 });
 
 afterEach(async () => {
@@ -57,6 +61,7 @@ function fakePorts(now?: () => number, file = vaultFile) {
       },
       vaultStorage: createFileVaultStorage(file),
       sessionStorage: createMemorySessionStorage(),
+      preferences: createPreferencesStorage(preferencesFile),
       now,
     },
   };
@@ -67,6 +72,7 @@ function restartedPorts(ports: ReturnType<typeof fakePorts>["ports"]) {
     ...ports,
     vaultStorage: createFileVaultStorage(vaultFile),
     sessionStorage: createMemorySessionStorage(),
+    preferences: createPreferencesStorage(preferencesFile),
   };
 }
 
@@ -394,4 +400,140 @@ it("已有保险库时拒绝再次创建，权威数据不被覆盖", async () =
     result: { ok: true },
     state: { entries: [entry] },
   });
+});
+
+it("空闲锁定时长只接受支持的选项，写入保险库并按活动信号执行", async () => {
+  let clock = 1_000_000;
+  const { ports } = fakePorts(() => clock);
+  const { host } = await unlockedHost(ports);
+
+  expect(
+    await host.handle({ type: "update-settings", partial: { idleLockMs: 45_000 } }),
+  ).toMatchObject({ ok: false });
+  expect(
+    await host.handle({ type: "update-settings", partial: { clipboardClearMs: 45_000 } }),
+  ).toMatchObject({ ok: false });
+  expect(JSON.parse(await readFile(vaultFile, "utf8")).settings.idleLockMs).toBe(120_000);
+
+  expect(
+    await host.handle({ type: "update-settings", partial: { idleLockMs: 60_000 } }),
+  ).toMatchObject({ ok: true, result: true });
+  expect(JSON.parse(await readFile(vaultFile, "utf8")).settings.idleLockMs).toBe(60_000);
+
+  clock += 59_999;
+  expect(await host.handle({ type: "touch-activity" })).toMatchObject({ ok: true, result: false });
+  clock += 60_000;
+  expect(await host.checkIdleLock()).toBe(true);
+  expect(await host.handle({ type: "hydrate" })).toMatchObject({
+    ok: true,
+    state: { unlocked: false, lockReason: "idle" },
+  });
+});
+
+it("显示偏好只写本地 preferences.json，重启后保留且不进入保险库", async () => {
+  const { ports } = fakePorts();
+  const { host } = await unlockedHost(ports);
+
+  expect(
+    await host.handle({
+      type: "update-settings",
+      partial: { listMaskEnabled: false, currentSiteSegmentEnabled: false },
+    }),
+  ).toMatchObject({
+    ok: true,
+    result: true,
+    state: { settings: { listMaskEnabled: false, currentSiteSegmentEnabled: false } },
+  });
+
+  const vault = JSON.parse(await readFile(vaultFile, "utf8"));
+  expect(vault.settings.listMaskEnabled).toBe(true);
+  expect(vault.settings.currentSiteSegmentEnabled).toBe(true);
+  expect(JSON.parse(await readFile(preferencesFile, "utf8"))).toMatchObject({
+    listMaskEnabled: false,
+    currentSiteSegmentEnabled: false,
+  });
+
+  await host.handle({ type: "lock" });
+  expect(
+    await host.handle({ type: "update-settings", partial: { listMaskEnabled: true } }),
+  ).toMatchObject({ ok: true, result: true });
+
+  const restarted = createClientHost(restartedPorts(ports));
+  expect(await restarted.handle({ type: "hydrate" })).toMatchObject({
+    ok: true,
+    state: {
+      settings: { listMaskEnabled: true, currentSiteSegmentEnabled: false, idleLockMs: 120_000 },
+    },
+  });
+});
+
+it("本地偏好不覆盖共享安全设置，外部安全更新在重新 hydrate 后可见", async () => {
+  const { ports } = fakePorts();
+  const { host } = await unlockedHost(ports);
+  await host.handle({ type: "update-settings", partial: { idleLockMs: 300_000 } });
+  await host.handle({ type: "update-settings", partial: { listMaskEnabled: false } });
+  expect(JSON.parse(await readFile(vaultFile, "utf8")).settings.idleLockMs).toBe(300_000);
+
+  await host.handle({ type: "lock" });
+  await createVaultService(createFileVaultStorage(vaultFile)).updateVaultSettings({
+    idleLockMs: 60_000,
+  });
+
+  expect(await host.handle({ type: "hydrate" })).toMatchObject({
+    ok: true,
+    state: { settings: { idleLockMs: 60_000, listMaskEnabled: false } },
+  });
+  expect(JSON.parse(await readFile(preferencesFile, "utf8"))).not.toHaveProperty("idleLockMs");
+});
+
+it("共享同一保险库的两个客户端，活动信号互不延长对方会话", async () => {
+  let clock = 1_000_000;
+  const { ports } = fakePorts(() => clock);
+  const { host: desktop } = await unlockedHost(ports);
+  const extensionLike = createClientHost({
+    ...ports,
+    vaultStorage: createFileVaultStorage(vaultFile),
+    sessionStorage: createMemorySessionStorage(),
+  });
+  await extensionLike.handle({ type: "hydrate" });
+  expect(await extensionLike.handle({ type: "unlock-pin", pin: onboarding.pin })).toMatchObject({
+    ok: true,
+    result: { ok: true },
+  });
+
+  const vaultBefore = await readFile(vaultFile, "utf8");
+  clock += 60_000;
+  expect(await extensionLike.handle({ type: "touch-activity" })).toMatchObject({
+    ok: true,
+    result: false,
+  });
+  expect(await readFile(vaultFile, "utf8")).toBe(vaultBefore);
+
+  clock += 60_000;
+  expect(await desktop.checkIdleLock()).toBe(true);
+  expect(await extensionLike.checkIdleLock()).toBe(false);
+  expect(await desktop.handle({ type: "touch-activity" })).toMatchObject({
+    ok: true,
+    result: false,
+  });
+
+  clock += 60_000;
+  expect(await extensionLike.checkIdleLock()).toBe(true);
+});
+
+it("上次页面只接受应用内路径，重启后可读回且不触碰保险库", async () => {
+  const { ports } = fakePorts();
+  const host = createClientHost(ports);
+  await host.handle({ type: "hydrate" });
+
+  expect(await resultOf(host, { type: "save-last-page", path: "/settings" })).toBe(true);
+  expect(await resultOf(host, { type: "get-last-page" })).toBe("/settings");
+  for (const invalid of ["/unlock", "/welcome", "https://example.com", "/settings/unknown"]) {
+    expect(await resultOf(host, { type: "save-last-page", path: invalid })).toBe(false);
+  }
+  expect(await resultOf(host, { type: "get-last-page" })).toBe("/settings");
+  expect(await readdir(userDataDir)).toEqual(["preferences.json"]);
+
+  const restarted = createClientHost(restartedPorts(ports));
+  expect(await resultOf(restarted, { type: "get-last-page" })).toBe("/settings");
 });

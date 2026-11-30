@@ -1,6 +1,6 @@
 import * as React from "react";
 
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { toast } from "sonner";
 
 import { entryPathForRegion, sessionRegion } from "./paths";
@@ -32,7 +32,18 @@ function LoadingScreen() {
   );
 }
 
-function HydratedApp() {
+function AppPathWatcher({ onChange }: { onChange: (path: string) => void }) {
+  const { pathname } = useLocation();
+  const unlocked = useStayKeyState((state) => state.unlocked);
+  React.useEffect(() => {
+    if (unlocked) {
+      onChange(pathname);
+    }
+  }, [pathname, unlocked, onChange]);
+  return null;
+}
+
+function HydratedApp({ onAppPathChange }: { onAppPathChange?: (path: string) => void }) {
   const client = useStayKeyClient();
   const { hydrated, hasVault, unlocked } = useStayKeyState();
   const region = sessionRegion(hasVault, unlocked);
@@ -55,6 +66,7 @@ function HydratedApp() {
     <main className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
       <div className="mx-auto flex h-full w-full max-w-app flex-col overflow-hidden">
         <MemoryRouter key={region} initialEntries={[entryPath]}>
+          {onAppPathChange ? <AppPathWatcher onChange={onAppPathChange} /> : null}
           <PanelRoutes />
         </MemoryRouter>
       </div>
@@ -62,10 +74,16 @@ function HydratedApp() {
   );
 }
 
-export function StayKeyApp({ client }: { client: StayKeyClient }) {
+export function StayKeyApp({
+  client,
+  onAppPathChange,
+}: {
+  client: StayKeyClient;
+  onAppPathChange?: (path: string) => void;
+}) {
   return (
     <StayKeyProvider client={client}>
-      <HydratedApp />
+      <HydratedApp onAppPathChange={onAppPathChange} />
     </StayKeyProvider>
   );
 }

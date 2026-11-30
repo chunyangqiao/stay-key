@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { StayKeyApp } from "@stay-key/ui";
 import { createClientHost } from "@/main/client-host";
+import { createPreferencesStorage } from "@/main/preferences-storage";
 import { createMemorySessionStorage } from "@/main/session-storage";
 import { createFileVaultStorage } from "@/main/vault-storage";
 import { createDesktopStayKeyClient } from "@/renderer/stay-key-client";
@@ -67,6 +68,7 @@ async function unlockedApp() {
     },
     vaultStorage: createFileVaultStorage(path.join(userDataDir, "vault.json")),
     sessionStorage: createMemorySessionStorage(),
+    preferences: createPreferencesStorage(path.join(userDataDir, "preferences.json")),
   });
   // create-vault alone leaves hydrated false; the app hydrates before any vault operation.
   await host.handle({ type: "hydrate" });

@@ -8,6 +8,8 @@ import {
   vaultEntrySchema,
   vaultSettingsSchema,
 } from "@stay-key/core";
+import { panelPaths } from "@stay-key/ui/paths";
+import { clipboardClearOptionsMs, idleLockOptionsMs } from "@stay-key/ui/settings-options";
 import { z } from "zod";
 
 import { createSerialQueue } from "./serial-queue";
@@ -23,9 +25,11 @@ import type {
   PersistedVault,
   VaultPayload,
   VaultSessionStorage,
+  VaultSettings,
   VaultStorage,
 } from "@stay-key/core";
 import type { LockReason, StayKeyAppInfo, StayKeyState } from "@stay-key/ui/client";
+import type { DesktopPreferences, PreferencesStorage } from "./preferences-storage";
 
 const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("hydrate") }),
@@ -54,6 +58,8 @@ const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("copy-text"), value: z.string() }),
   z.object({ type: z.literal("get-active-host") }),
   z.object({ type: z.literal("get-app-info") }),
+  z.object({ type: z.literal("get-last-page") }),
+  z.object({ type: z.literal("save-last-page"), path: z.string() }),
   z.object({ type: z.literal("get-action-shortcut") }),
   z.object({ type: z.literal("open-shortcuts") }),
   z.object({ type: z.literal("open-url"), url: z.string() }),
@@ -72,12 +78,22 @@ function externalUrl(value: string): string | undefined {
   return url.href;
 }
 
+const APP_PATHS = new Set<string>([
+  panelPaths.home,
+  panelPaths.settings,
+  panelPaths.settingsSecurity,
+  panelPaths.settingsClipboard,
+  panelPaths.settingsAbout,
+  panelPaths.settingsRecovery,
+]);
+
 export type ClientHostPorts = {
   getAppInfo(): StayKeyAppInfo;
   openExternalUrl(url: string): Promise<void>;
   copySecret(value: string, clearAfterMs: number): Promise<void>;
   vaultStorage: VaultStorage;
   sessionStorage: VaultSessionStorage;
+  preferences: PreferencesStorage;
   now?(): number;
 };
 
@@ -95,7 +111,13 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
   const listeners = new Set<(event: ClientEvent) => void>();
   let lockReason: LockReason | undefined;
   let revision = 0;
+  let preferences: DesktopPreferences | undefined;
   const enqueue = createSerialQueue();
+
+  async function ensurePreferences(): Promise<DesktopPreferences> {
+    preferences ??= await ports.preferences.read();
+    return preferences;
+  }
 
   function snapshot(): StayKeyState {
     const state = session.getState();
@@ -110,9 +132,9 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
       settings: {
         idleLockMs: state.vault?.settings.idleLockMs ?? DEFAULT_IDLE_LOCK_MS,
         clipboardClearMs: state.vault?.settings.clipboardClearMs ?? DEFAULT_CLIPBOARD_CLEAR_MS,
-        listMaskEnabled: state.vault?.settings.listMaskEnabled ?? DEFAULT_LIST_MASK_ENABLED,
+        listMaskEnabled: preferences?.listMaskEnabled ?? DEFAULT_LIST_MASK_ENABLED,
         currentSiteSegmentEnabled:
-          state.vault?.settings.currentSiteSegmentEnabled ?? DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
+          preferences?.currentSiteSegmentEnabled ?? DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
       },
       recoveryQuestion: state.vault?.recoveryQuestion,
       pinCooldownUntil: state.vault?.masterCooldownUntil,
@@ -190,10 +212,22 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
   async function dispatch(request: ClientRequest): Promise<ClientResult> {
     switch (request.type) {
       case "hydrate":
+        await ensurePreferences();
         await session.hydrate();
         return undefined;
       case "get-app-info":
         return ports.getAppInfo();
+      case "get-last-page": {
+        const { lastPage } = await ports.preferences.read();
+        return lastPage !== undefined && APP_PATHS.has(lastPage) ? lastPage : undefined;
+      }
+      case "save-last-page": {
+        if (!APP_PATHS.has(request.path)) {
+          return false;
+        }
+        preferences = await ports.preferences.update({ lastPage: request.path });
+        return true;
+      }
       case "get-active-host":
       case "get-action-shortcut":
         return undefined;
@@ -208,6 +242,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
         return undefined;
       }
       case "create-vault": {
+        await ensurePreferences();
         const stamp = session.stamp();
         const created = await ports.sessionStorage.runExclusive(async () => {
           if (await vaultService.vaultExists()) {
@@ -254,10 +289,44 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
         }
         return savePayload({ entries: request.entries }, session.stamp());
       }
-      case "update-settings":
-        return updateVault((_, stillCurrent) =>
-          vaultService.updateVaultSettings(request.partial, stillCurrent),
-        );
+      case "update-settings": {
+        const { idleLockMs, clipboardClearMs, listMaskEnabled, currentSiteSegmentEnabled } =
+          request.partial;
+        if (idleLockMs !== undefined && !idleLockOptionsMs.some((o) => o.value === idleLockMs)) {
+          throw new Error("不支持的空闲锁定时长");
+        }
+        if (
+          clipboardClearMs !== undefined &&
+          !clipboardClearOptionsMs.some((o) => o.value === clipboardClearMs)
+        ) {
+          throw new Error("不支持的剪贴板清除时长");
+        }
+        const security: Partial<VaultSettings> = {};
+        if (idleLockMs !== undefined) {
+          security.idleLockMs = idleLockMs;
+        }
+        if (clipboardClearMs !== undefined) {
+          security.clipboardClearMs = clipboardClearMs;
+        }
+        const display: Partial<DesktopPreferences> = {};
+        if (listMaskEnabled !== undefined) {
+          display.listMaskEnabled = listMaskEnabled;
+        }
+        if (currentSiteSegmentEnabled !== undefined) {
+          display.currentSiteSegmentEnabled = currentSiteSegmentEnabled;
+        }
+        let applied = true;
+        if (Object.keys(security).length > 0) {
+          applied = await updateVault((_, stillCurrent) =>
+            vaultService.updateVaultSettings(security, stillCurrent),
+          );
+        }
+        if (Object.keys(display).length > 0) {
+          preferences = await ports.preferences.update(display);
+          broadcast();
+        }
+        return applied;
+      }
       case "reset-pin":
         return updateVault(({ dek, vault }, stillCurrent) =>
           vaultService.resetPin({ dek, vault, pin: request.pin }, stillCurrent),
