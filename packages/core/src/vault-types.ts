@@ -1,3 +1,5 @@
+import { PERSISTED_VAULT_VERSION } from "./constants";
+
 export type CipherBlob = {
   iv: string;
   ciphertext: string;
@@ -34,7 +36,7 @@ export type VaultStorage = {
 
 /** V1 retains its original `master` field names for PIN data on disk. */
 export type PersistedVault = {
-  version: 1;
+  version: typeof PERSISTED_VAULT_VERSION;
   masterSalt: string;
   recoverySalt: string;
   recoveryQuestion: string;

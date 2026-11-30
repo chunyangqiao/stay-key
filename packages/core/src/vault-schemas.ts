@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { PERSISTED_VAULT_VERSION } from "./constants";
+
 export const vaultEntrySchema = z.object({
   id: z.string(),
   host: z.string(),
@@ -19,7 +21,7 @@ export const vaultSettingsSchema = z.object({
 export const cipherBlobSchema = z.object({ iv: z.string(), ciphertext: z.string() });
 
 export const persistedVaultSchema = z.object({
-  version: z.literal(1),
+  version: z.literal(PERSISTED_VAULT_VERSION),
   masterSalt: z.string(),
   recoverySalt: z.string(),
   recoveryQuestion: z.string(),

@@ -9,6 +9,7 @@ import {
   DEFAULT_LIST_MASK_ENABLED,
   isValidPin,
   MAX_FAILED_ATTEMPTS,
+  PERSISTED_VAULT_VERSION,
   RECOVERY_ANSWER_MIN_LENGTH,
 } from "./constants";
 import {
@@ -152,7 +153,7 @@ export function createVaultService(storage: VaultStorage, now: () => number = Da
       const encryptedPayload = blobToStored(await encryptAesGcm(dek, payloadBytes));
 
       const vault: PersistedVault = {
-        version: 1,
+        version: PERSISTED_VAULT_VERSION,
         masterSalt: toBase64(pinSalt),
         recoverySalt: toBase64(recoverySalt),
         recoveryQuestion: question,

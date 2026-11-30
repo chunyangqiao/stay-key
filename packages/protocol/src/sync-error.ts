@@ -18,6 +18,12 @@ export type ProtocolIncompatibleError = {
   receivedProtocolVersion: number;
 };
 
+export type VaultVersionIncompatibleError = {
+  code: "vault-version-incompatible";
+  supportedVaultVersion: number;
+  receivedVaultVersion: number;
+};
+
 export type SyncConflictError = {
   code: "sync-conflict";
   expectedSyncRevision: number;
@@ -39,6 +45,7 @@ export type ServiceUnavailableError = {
 export type SyncError =
   | InvalidEnvelopeError
   | ProtocolIncompatibleError
+  | VaultVersionIncompatibleError
   | SyncConflictError
   | NotPairedError
   | CredentialRevokedError
@@ -58,6 +65,11 @@ export const syncErrorSchema = z.discriminatedUnion("code", [
     code: z.literal("protocol-incompatible"),
     supportedProtocolVersion: z.number().int(),
     receivedProtocolVersion: z.number().int(),
+  }),
+  z.object({
+    code: z.literal("vault-version-incompatible"),
+    supportedVaultVersion: z.number().int(),
+    receivedVaultVersion: z.number().int(),
   }),
   z.object({
     code: z.literal("sync-conflict"),
