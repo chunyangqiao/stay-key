@@ -8,6 +8,7 @@
     "dev:desktop": "node scripts/check-node-version.mjs && pnpm --filter @stay-key/desktop dev",
     "build": "node scripts/check-node-version.mjs && pnpm -r build",
     "typecheck": "pnpm -r typecheck",
+    "check:workspace": "node scripts/check-workspace-packages.mjs",
     "lint": "pnpm -r lint",
     "lint:fix": "pnpm -r lint:fix",
     "fmt": "pnpm -r fmt",

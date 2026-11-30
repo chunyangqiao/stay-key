@@ -89,7 +89,12 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json CHANGELOG.md .changeset apps/*/package.json apps/*/CHANGELOG.md
+          git add package.json CHANGELOG.md .changeset apps/*/package.json apps/*/CHANGELOG.md packages/*/package.json packages/*/CHANGELOG.md
+          if ! git diff --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
+            echo "The version bump left uncommitted files:"
+            git status --short
+            exit 1
+          fi
           git commit -m "chore: version packages"
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
