@@ -130,6 +130,13 @@ When a function produces no value, exit with `return`, including an early
 exit. When it produces a value and has nothing to give, return `undefined`,
 unless that absence is `null` for a reason listed under Types.
 
+## Testing
+
+Exercise an injected port's fallback path. When a parameter has a default — a
+service URL, clock, id generator, or feature flag — at least one test must run
+through that default. Tests that always supply the value leave the production
+path unverified.
+
 ## General
 
 Use a helper that already exists before adding a second implementation.

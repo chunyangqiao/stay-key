@@ -14,9 +14,10 @@
 - Before finishing, run `pnpm lint` (warnings fail the check) and `pnpm typecheck`.
 - `pnpm check:workspace` verifies every workspace package is registered in the Changesets fixed group. CI runs it with the other checks.
 - CI runs those checks and `pnpm test` on every pull request; the pre-commit hook only formats and lints staged files.
+- Run one test file with `pnpm --filter @stay-key/<package> test <path>`; adding `-- --run <path>` re-runs the whole package. Run the full `pnpm test` once before finishing.
 - Run long builds unpiped so their progress stays visible; a pipe such as `| tail` buffers everything until the command exits, which reads as a hang.
 - Desktop tests and native smoke checks (file dialogs, windows, tray): see [Desktop testing](docs/engineering/desktop-testing.md).
-- Extension pairing or first-run changes: run the [Extension browser smoke](scripts/test-extension-browser.mjs) against a fake loopback Desktop with `pnpm test:extension:browser` (add `--headless` without a display). It binds `127.0.0.1:58321`, so quit any running Desktop first.
+- Extension pairing or first-run changes: the [Extension browser smoke](scripts/test-extension-browser.mjs) runs in CI and can be run locally with `pnpm test:extension:browser` (add `--headless` without a display). It binds `127.0.0.1:58321`, so quit any running Desktop first.
 - `electron-forge package` is the release/CI path: verify code changes with the [Desktop verification ladder](docs/engineering/desktop-testing.md) instead of waiting on a stalled Electron download.
 
 ## Environment Requirements
