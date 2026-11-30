@@ -1,4 +1,5 @@
 import {
+  SYNC_PROTOCOL_VERSION,
   normalizePairingCode,
   parsePairingError,
   parseSyncEnvelope,
@@ -11,6 +12,7 @@ import { DEFAULT_DESKTOP_SERVICE_URL, envelopeUrl, eventsUrl, pairingUrl } from 
 
 import type { DesktopCredential } from "./desktop-credential";
 import type { DesktopSyncCache } from "./desktop-sync-cache";
+import type { PersistedVault } from "@stay-key/core";
 import type { SyncEnvelope } from "@stay-key/protocol";
 import type { PairDesktopResult } from "@stay-key/ui/client";
 
@@ -38,7 +40,7 @@ export type DesktopConnectionPorts = {
   readCache?(): Promise<DesktopSyncCache | undefined>;
   writeCache?(cache: DesktopSyncCache): Promise<void>;
   removeCache?(): Promise<void>;
-  onEnvelope?(envelope: SyncEnvelope): Promise<void>;
+  onEnvelope?(envelope: SyncEnvelope, info: { authChanged: boolean }): Promise<void>;
   serviceUrl?: string;
   fetch?: typeof fetch;
   createSocket?: (url: string) => DesktopSocket;
@@ -46,10 +48,15 @@ export type DesktopConnectionPorts = {
   now?: () => number;
 };
 
+export type SubmitResult =
+  | { ok: true; envelope: SyncEnvelope }
+  | { ok: false; reason: "conflict" | "unavailable" | "incompatible" };
+
 export type DesktopConnection = {
   init(): Promise<void>;
   getState(): DesktopConnectionState;
   pair(code: string): Promise<PairDesktopResult>;
+  submit(vault: PersistedVault, options?: { authChanged?: boolean }): Promise<SubmitResult>;
   ensureConnected(): Promise<void>;
   stop(): void;
   subscribe(listener: () => void): () => void;
@@ -75,6 +82,8 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
   let syncRevision: number | undefined;
   let authRevision: number | undefined;
   let cached: DesktopSyncCache | undefined;
+  let applied: SyncEnvelope | undefined;
+  let pendingSubmit: { syncRevision: number; authRevision: number } | undefined;
   let fetchQueue = Promise.resolve();
 
   function notify(): void {
@@ -161,7 +170,9 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
         setStatus("connected");
       }
       if (cached === undefined || parsed.syncRevision > cached.envelope.syncRevision) {
-        void fetchEnvelope();
+        if (pendingSubmit === undefined || parsed.syncRevision !== pendingSubmit.syncRevision) {
+          void fetchEnvelope();
+        }
       }
     };
     next.onclose = () => {
@@ -208,12 +219,20 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       if (!parsed.ok || stopped) {
         return;
       }
+      if (applied !== undefined && parsed.envelope.syncRevision < applied.syncRevision) {
+        return;
+      }
+      const authChanged =
+        applied !== undefined &&
+        parsed.envelope.authRevision > applied.authRevision &&
+        (pendingSubmit === undefined || parsed.envelope.authRevision > pendingSubmit.authRevision);
       const cache: DesktopSyncCache = { envelope: parsed.envelope, cachedAt: now() };
       cached = cache;
+      applied = parsed.envelope;
       syncRevision = parsed.envelope.syncRevision;
       authRevision = parsed.envelope.authRevision;
       await ports.writeCache?.(cache);
-      await ports.onEnvelope?.(parsed.envelope);
+      await ports.onEnvelope?.(parsed.envelope, { authChanged });
       notify();
     });
     fetchQueue = next.then(
@@ -230,6 +249,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       cached = undefined;
     }
     if (cached !== undefined) {
+      applied = cached.envelope;
       syncRevision = cached.envelope.syncRevision;
       authRevision = cached.envelope.authRevision;
     }
@@ -278,6 +298,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       syncRevision = undefined;
       authRevision = undefined;
       cached = undefined;
+      applied = undefined;
       await ports.removeCache?.();
       reconnectAttempts = 0;
       disconnectSocket();
@@ -292,6 +313,57 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
     init,
     getState: state,
     pair,
+    async submit(vault, options = {}) {
+      await init();
+      if (stopped || credential === undefined) {
+        return { ok: false, reason: "unavailable" };
+      }
+      const body: SyncEnvelope = {
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        syncRevision: applied?.syncRevision ?? 0,
+        authRevision: (applied?.authRevision ?? 0) + (options.authChanged ? 1 : 0),
+        vault,
+      };
+      pendingSubmit = { syncRevision: body.syncRevision + 1, authRevision: body.authRevision };
+      try {
+        let response: Response;
+        try {
+          response = await request(envelopeUrl(serviceUrl), {
+            method: "PUT",
+            headers: {
+              authorization: `Bearer ${credential.token}`,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify(body),
+          });
+        } catch {
+          return { ok: false, reason: "unavailable" };
+        }
+        if (response.status === 409) {
+          void fetchEnvelope();
+          return { ok: false, reason: "conflict" };
+        }
+        if (response.status === 426) {
+          return { ok: false, reason: "incompatible" };
+        }
+        if (response.status !== 200) {
+          return { ok: false, reason: "unavailable" };
+        }
+        const parsed = parseSyncEnvelope(await readJson(response));
+        if (!parsed.ok) {
+          return { ok: false, reason: "unavailable" };
+        }
+        applied = parsed.envelope;
+        cached = { envelope: parsed.envelope, cachedAt: now() };
+        syncRevision = parsed.envelope.syncRevision;
+        authRevision = parsed.envelope.authRevision;
+        await ports.writeCache?.(cached);
+        notify();
+        return { ok: true, envelope: parsed.envelope };
+      } finally {
+        pendingSubmit = undefined;
+      }
+    },
     async ensureConnected() {
       await init();
       if (stopped || credential === undefined) {

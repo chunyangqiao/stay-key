@@ -255,6 +255,22 @@ it("基于旧同步修订的提交返回冲突，权威文件保持不变", asyn
   expect(await readBack.json()).toMatchObject({ syncRevision: 1, vault });
 });
 
+it("拒绝认证修订回退的提交，避免掩盖之后的 PIN 失效通知", async () => {
+  service = await start();
+  const first = await putEnvelope(service, { ...baseEnvelope(), authRevision: 2 });
+  expect(first.status).toBe(200);
+
+  const regressed = await putEnvelope(service, {
+    ...baseEnvelope(),
+    syncRevision: 1,
+    authRevision: 1,
+  });
+  expect(regressed.status).toBe(409);
+
+  const readBack = await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope);
+  expect(await readBack.json()).toMatchObject({ syncRevision: 1, authRevision: 2 });
+});
+
 it("写入失败时上一份信封仍完整可读，且不留下临时文件", async () => {
   service = await start();
   const committed = await envelopeOf(await putEnvelope(service, baseEnvelope()));

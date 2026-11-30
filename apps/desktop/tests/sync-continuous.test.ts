@@ -1,0 +1,365 @@
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { createVaultService, encryptVaultPayload } from "@stay-key/core";
+import { SYNC_SERVICE_PATHS, parseSyncEnvelope } from "@stay-key/protocol";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { WebSocket } from "ws";
+
+import { writeFileAtomic } from "@/main/atomic-file";
+import { createFileClientCredentialStore } from "@/main/client-credentials";
+import { createClientHost } from "@/main/client-host";
+import { createFileEnvelopeStorage } from "@/main/envelope-storage";
+import { createMigrationManager } from "@/main/migration";
+import { createPairingManager } from "@/main/pairing";
+import { createSerialQueue } from "@/main/serial-queue";
+import { startSyncService } from "@/main/sync-service";
+import { createSyncedVaultStorage } from "@/main/synced-vault-storage";
+import { createFileVaultStorage } from "@/main/vault-storage";
+
+import { createTestProtector, hostPorts, onboarding } from "./helpers";
+
+import type { ClientHost } from "@/main/client-host";
+import type { SyncService } from "@/main/sync-service";
+import type { VaultEntry } from "@stay-key/core";
+import type { SyncEnvelope } from "@stay-key/protocol";
+
+const ENTRY: VaultEntry = {
+  id: "entry-1",
+  host: "example.com",
+  username: "alice",
+  password: "secret",
+  tags: ["工作"],
+  updatedAt: "2026-11-30T00:00:00.000Z",
+};
+
+const REMOTE_ENTRY: VaultEntry = {
+  id: "entry-2",
+  host: "remote.example",
+  username: "bob",
+  password: "remote-secret",
+  tags: [],
+  updatedAt: "2026-11-30T01:00:00.000Z",
+};
+
+let userDataDir: string;
+let vaultPath: string;
+let authority: Authority | undefined;
+
+type Authority = {
+  host: ClientHost;
+  service: SyncService;
+  token: string;
+  pairing: ReturnType<typeof createPairingManager>;
+};
+
+beforeEach(async () => {
+  userDataDir = await mkdtemp(path.join(tmpdir(), "stay-key-continuous-"));
+  vaultPath = path.join(userDataDir, "vault.json");
+});
+
+afterEach(async () => {
+  await authority?.service.stop();
+  authority = undefined;
+  await rm(userDataDir, { recursive: true, force: true });
+});
+
+async function startAuthority(): Promise<Authority> {
+  const vaultStorage = createFileVaultStorage(vaultPath);
+  const credentials = createFileClientCredentialStore(
+    path.join(userDataDir, "paired-clients.json"),
+    createTestProtector(),
+  );
+  const pairing = createPairingManager({ credentials });
+  const serialize = createSerialQueue();
+  const envelopeStorage = createFileEnvelopeStorage(
+    vaultStorage,
+    path.join(userDataDir, "sync-state.json"),
+  );
+  const syncedVaultStorage = createSyncedVaultStorage({
+    storage: envelopeStorage,
+    vaultStorage,
+    serialize,
+  });
+  const migrations = createMigrationManager({
+    storage: envelopeStorage,
+    serialize,
+    retainVault: (vault, migrationId) =>
+      writeFileAtomic(
+        path.join(userDataDir, `vault.before-migration-${migrationId}.json`),
+        JSON.stringify(vault),
+      ),
+  });
+  const service = await startSyncService({
+    storage: envelopeStorage,
+    credentials,
+    pairing,
+    migrations,
+    serialize,
+    port: 0,
+  });
+  const host = createClientHost({
+    ...hostPorts(userDataDir),
+    vaultStorage: syncedVaultStorage,
+    envelopes: envelopeStorage,
+    withAuthRevisionBump: (action) => syncedVaultStorage.withAuthRevisionBump(action),
+    pairing,
+    migrations,
+  });
+  const code = pairing.createCode();
+  if (!code.ok) {
+    throw new Error(code.error.code);
+  }
+  const redeemed = await pairing.redeem(code.code.value, "测试扩展");
+  if (!redeemed.ok) {
+    throw new Error(redeemed.error.code);
+  }
+  return { host, service, token: redeemed.client.token, pairing };
+}
+
+function serviceUrl(authority: Authority, pathname: string): string {
+  return `http://127.0.0.1:${String(authority.service.port)}${pathname}`;
+}
+
+function authorizedFetch(authority: Authority, pathname: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  headers.set("authorization", `Bearer ${authority.token}`);
+  return fetch(serviceUrl(authority, pathname), { ...init, headers });
+}
+
+async function currentEnvelope(authority: Authority): Promise<SyncEnvelope> {
+  const response = await authorizedFetch(authority, SYNC_SERVICE_PATHS.envelope);
+  const parsed = parseSyncEnvelope(await response.json());
+  if (!parsed.ok) {
+    throw new Error(JSON.stringify(parsed.error));
+  }
+  return parsed.envelope;
+}
+
+function openEvents(authority: Authority): WebSocket {
+  return new WebSocket(
+    `ws://127.0.0.1:${String(authority.service.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(authority.token)}`,
+  );
+}
+
+function nextEvent(socket: WebSocket): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    socket.once("message", (data) => resolve(JSON.parse(data.toString())));
+    socket.once("error", reject);
+  });
+}
+
+async function unlockedHost(authority: Authority): Promise<string> {
+  await authority.host.handle({ type: "hydrate" });
+  const created = await authority.host.handle({ type: "create-vault", input: onboarding });
+  if (!created.ok) {
+    throw new Error(created.error);
+  }
+  const sessionId = created.state.sessionId;
+  if (sessionId === undefined) {
+    throw new Error("expected an unlocked session after creating the vault");
+  }
+  return sessionId;
+}
+
+it("Desktop 本地保存条目后提升同步修订并广播给已配对客户端", async () => {
+  authority = await startAuthority();
+  const sessionId = await unlockedHost(authority);
+
+  const socket = openEvents(authority);
+  const ready = nextEvent(socket);
+  await once(socket, "open");
+  expect(await ready).toEqual({ type: "ready", syncRevision: 1, authRevision: 1 });
+
+  const updated = nextEvent(socket);
+  const saved = await authority.host.handle({
+    type: "save-entries",
+    entries: [ENTRY],
+    sessionId,
+  });
+  expect(saved.ok).toBe(true);
+  expect(await updated).toEqual({ type: "envelope-updated", syncRevision: 2, authRevision: 1 });
+
+  const envelope = await currentEnvelope(authority);
+  expect(envelope.syncRevision).toBe(2);
+  const reader = createVaultService({
+    read: () => createFileVaultStorage(vaultPath).read(),
+    async write() {},
+    async clear() {},
+  });
+  const unlocked = await reader.unlockWithPin(onboarding.pin);
+  if (!unlocked.ok) {
+    throw new Error("expected the committed vault to unlock with the same PIN");
+  }
+  expect(unlocked.payload.entries).toEqual([ENTRY]);
+  socket.close();
+});
+
+function putEnvelope(authority: Authority, body: unknown): Promise<Response> {
+  return authorizedFetch(authority, SYNC_SERVICE_PATHS.envelope, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function hostSnapshot(host: ClientHost) {
+  const response = await host.handle({ type: "hydrate" });
+  if (!response.ok) {
+    throw new Error(response.error);
+  }
+  return response.state;
+}
+
+async function readOnlyService() {
+  const fileStorage = createFileVaultStorage(vaultPath);
+  return createVaultService({
+    read: () => fileStorage.read(),
+    async write() {},
+    async clear() {},
+  });
+}
+
+it("其他客户端提交版本匹配的快照后，Desktop 已解锁会话直接看到新条目", async () => {
+  authority = await startAuthority();
+  const sessionId = await unlockedHost(authority);
+  await authority.host.handle({ type: "save-entries", entries: [ENTRY], sessionId });
+  const current = await currentEnvelope(authority);
+
+  const reader = await readOnlyService();
+  const unlocked = await reader.unlockWithPin(onboarding.pin);
+  if (!unlocked.ok) {
+    throw new Error("expected the vault to unlock");
+  }
+  const remoteVault = await encryptVaultPayload(unlocked.dek, current.vault, {
+    entries: [REMOTE_ENTRY],
+  });
+  const written = await putEnvelope(authority, { ...current, vault: remoteVault });
+  expect(written.status).toBe(200);
+
+  const state = await hostSnapshot(authority.host);
+  expect(state.unlocked).toBe(true);
+  expect(state.sessionId).toBe(sessionId);
+  expect(state.entries).toEqual([REMOTE_ENTRY]);
+});
+
+it("其他客户端提升认证修订后，Desktop 会话立即锁定并要求重新解锁", async () => {
+  authority = await startAuthority();
+  const sessionId = await unlockedHost(authority);
+  await authority.host.handle({ type: "save-entries", entries: [ENTRY], sessionId });
+  const current = await currentEnvelope(authority);
+
+  const written = await putEnvelope(authority, {
+    ...current,
+    authRevision: current.authRevision + 1,
+  });
+  expect(written.status).toBe(200);
+
+  const state = await hostSnapshot(authority.host);
+  expect(state.unlocked).toBe(false);
+  expect(state.hasVault).toBe(true);
+  expect(state.entries).toEqual([]);
+  const relocked = await authority.host.handle({ type: "unlock-pin", pin: onboarding.pin });
+  expect(relocked.ok).toBe(true);
+});
+
+it("Desktop 重设 PIN 提升认证修订并广播，自身会话保持解锁", async () => {
+  authority = await startAuthority();
+  await unlockedHost(authority);
+
+  const socket = openEvents(authority);
+  await once(socket, "open");
+  await nextEvent(socket);
+
+  const updated = nextEvent(socket);
+  const reset = await authority.host.handle({ type: "reset-pin", pin: "654321" });
+  expect(reset.ok).toBe(true);
+  expect(await updated).toEqual({ type: "envelope-updated", syncRevision: 2, authRevision: 2 });
+
+  const state = await hostSnapshot(authority.host);
+  expect(state.unlocked).toBe(true);
+  const envelope = await currentEnvelope(authority);
+  expect(envelope.authRevision).toBe(2);
+  const reader = await readOnlyService();
+  await expect(reader.unlockWithPin("654321")).resolves.toMatchObject({ ok: true });
+  socket.close();
+});
+
+it("共享空闲锁定设置随信封同步，用户名遮罩只写本地偏好", async () => {
+  authority = await startAuthority();
+  await unlockedHost(authority);
+
+  const shared = await authority.host.handle({
+    type: "update-settings",
+    partial: { idleLockMs: 300_000, clipboardClearMs: 60_000 },
+  });
+  expect(shared.ok).toBe(true);
+  const afterShared = await currentEnvelope(authority);
+  expect(afterShared.syncRevision).toBe(2);
+  expect(afterShared.vault.settings.idleLockMs).toBe(300_000);
+  expect(afterShared.vault.settings.clipboardClearMs).toBe(60_000);
+
+  const display = await authority.host.handle({
+    type: "update-settings",
+    partial: { listMaskEnabled: false },
+  });
+  if (!display.ok) {
+    throw new Error(display.error);
+  }
+  expect(display.state.settings.listMaskEnabled).toBe(false);
+  const afterDisplay = await currentEnvelope(authority);
+  expect(afterDisplay.syncRevision).toBe(2);
+  expect(afterDisplay.vault.settings.listMaskEnabled).toBe(true);
+});
+
+it("重连后的事件流报告最新修订", async () => {
+  authority = await startAuthority();
+  const sessionId = await unlockedHost(authority);
+  await authority.host.handle({ type: "save-entries", entries: [ENTRY], sessionId });
+
+  const first = openEvents(authority);
+  await once(first, "open");
+  await nextEvent(first);
+  first.close();
+  await once(first, "close");
+
+  const reconnected = openEvents(authority);
+  const ready = nextEvent(reconnected);
+  await once(reconnected, "open");
+  expect(await ready).toEqual({ type: "ready", syncRevision: 2, authRevision: 1 });
+  reconnected.close();
+});
+
+it("Desktop 写入后所有已配对客户端都收到更新通知", async () => {
+  authority = await startAuthority();
+  const sessionId = await unlockedHost(authority);
+  const code = authority.pairing.createCode();
+  if (!code.ok) {
+    throw new Error(code.error.code);
+  }
+  const second = await authority.pairing.redeem(code.code.value, "第二个扩展");
+  if (!second.ok) {
+    throw new Error(second.error.code);
+  }
+
+  const firstSocket = openEvents(authority);
+  const secondSocket = new WebSocket(
+    `ws://127.0.0.1:${String(authority.service.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(second.client.token)}`,
+  );
+  await Promise.all([once(firstSocket, "open"), once(secondSocket, "open")]);
+  await Promise.all([nextEvent(firstSocket), nextEvent(secondSocket)]);
+
+  const firstUpdate = nextEvent(firstSocket);
+  const secondUpdate = nextEvent(secondSocket);
+  await authority.host.handle({ type: "save-entries", entries: [ENTRY], sessionId });
+  expect(await firstUpdate).toEqual({ type: "envelope-updated", syncRevision: 2, authRevision: 1 });
+  expect(await secondUpdate).toEqual({
+    type: "envelope-updated",
+    syncRevision: 2,
+    authRevision: 1,
+  });
+  firstSocket.close();
+  secondSocket.close();
+});

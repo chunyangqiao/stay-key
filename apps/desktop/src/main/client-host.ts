@@ -12,7 +12,7 @@ import {
   vaultSettingsSchema,
 } from "@stay-key/core";
 import { panelPaths } from "@stay-key/ui/paths";
-import { clipboardClearOptionsMs, idleLockOptionsMs } from "@stay-key/ui/settings-options";
+import { partitionSettingsUpdate } from "@stay-key/ui/settings-options";
 import { z } from "zod";
 
 import {
@@ -26,6 +26,7 @@ import {
 import { saveDesktopEntryFile } from "./entry-file";
 import { createSerialQueue } from "./serial-queue";
 
+import type { EnvelopeStorage } from "./envelope-storage";
 import type { MigrationManager } from "./migration";
 import type { PairingManager } from "./pairing";
 import type { DesktopPreferences, PreferencesStorage } from "./preferences-storage";
@@ -33,7 +34,6 @@ import type {
   PersistedVault,
   VaultPayload,
   VaultSessionStorage,
-  VaultSettings,
   VaultStorage,
 } from "@stay-key/core";
 import type { LockReason, StayKeyAppInfo, StayKeyState } from "@stay-key/ui/client";
@@ -114,6 +114,8 @@ export type ClientHostPorts = {
   preferences: PreferencesStorage;
   pairing?: PairingManager;
   migrations?: MigrationManager;
+  envelopes?: EnvelopeStorage;
+  withAuthRevisionBump?: <T>(action: () => Promise<T>) => Promise<T>;
   now?(): number;
 };
 
@@ -203,6 +205,30 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
   ports.pairing?.subscribe(broadcast);
   ports.migrations?.subscribe(broadcast);
 
+  let lastAuthRevision = 0;
+  ports.envelopes?.subscribe((envelope, write) => {
+    const authChanged = envelope.authRevision > lastAuthRevision;
+    lastAuthRevision = Math.max(lastAuthRevision, envelope.authRevision);
+    if (write.local) {
+      return;
+    }
+    void enqueue(async () => {
+      if (authChanged) {
+        lockReason = undefined;
+        await session.lock();
+        await session.hydrate();
+        return;
+      }
+      if (session.getState().unlocked) {
+        await session.applyRemoteVault(envelope.vault);
+      } else {
+        await session.hydrate();
+      }
+    }).catch((error: unknown) => {
+      console.error("Could not apply the remote vault update.", error);
+    });
+  });
+
   async function lockNow(reason: LockReason): Promise<void> {
     if (session.getState().unlocked) {
       lockReason = reason;
@@ -283,12 +309,21 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
     );
   }
 
+  function withAuthRevisionBump<T>(action: () => Promise<T>): Promise<T> {
+    return ports.withAuthRevisionBump ? ports.withAuthRevisionBump(action) : action();
+  }
+
   async function dispatch(request: ClientRequest): Promise<ClientResult> {
     switch (request.type) {
-      case "hydrate":
+      case "hydrate": {
         await ensurePreferences();
         await session.hydrate();
+        const envelope = await ports.envelopes?.read();
+        if (envelope !== undefined) {
+          lastAuthRevision = Math.max(lastAuthRevision, envelope.authRevision);
+        }
         return undefined;
+      }
       case "get-app-info":
         return ports.getAppInfo();
       case "get-last-page": {
@@ -397,31 +432,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
         return savePayload({ entries: request.entries }, session.stamp());
       }
       case "update-settings": {
-        const { idleLockMs, clipboardClearMs, listMaskEnabled, currentSiteSegmentEnabled } =
-          request.partial;
-        if (idleLockMs !== undefined && !idleLockOptionsMs.some((o) => o.value === idleLockMs)) {
-          throw new Error("不支持的空闲锁定时长");
-        }
-        if (
-          clipboardClearMs !== undefined &&
-          !clipboardClearOptionsMs.some((o) => o.value === clipboardClearMs)
-        ) {
-          throw new Error("不支持的剪贴板清除时长");
-        }
-        const security: Partial<VaultSettings> = {};
-        if (idleLockMs !== undefined) {
-          security.idleLockMs = idleLockMs;
-        }
-        if (clipboardClearMs !== undefined) {
-          security.clipboardClearMs = clipboardClearMs;
-        }
-        const display: Partial<DesktopPreferences> = {};
-        if (listMaskEnabled !== undefined) {
-          display.listMaskEnabled = listMaskEnabled;
-        }
-        if (currentSiteSegmentEnabled !== undefined) {
-          display.currentSiteSegmentEnabled = currentSiteSegmentEnabled;
-        }
+        const { security, display } = partitionSettingsUpdate(request.partial);
         let applied = true;
         if (Object.keys(security).length > 0) {
           applied = await updateVault((_, stillCurrent) =>
@@ -436,18 +447,22 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
       }
       case "reset-pin":
         return updateVault(({ dek, vault }, stillCurrent) =>
-          vaultService.resetPin({ dek, vault, pin: request.pin }, stillCurrent),
+          withAuthRevisionBump(() =>
+            vaultService.resetPin({ dek, vault, pin: request.pin }, stillCurrent),
+          ),
         );
       case "update-recovery":
         return updateVault(({ dek, vault }, stillCurrent) =>
-          vaultService.updateRecoveryCredentials(
-            {
-              dek,
-              vault,
-              recoveryQuestion: request.question,
-              recoveryAnswer: request.answer,
-            },
-            stillCurrent,
+          withAuthRevisionBump(() =>
+            vaultService.updateRecoveryCredentials(
+              {
+                dek,
+                vault,
+                recoveryQuestion: request.question,
+                recoveryAnswer: request.answer,
+              },
+              stillCurrent,
+            ),
           ),
         );
       case "is-authorized":

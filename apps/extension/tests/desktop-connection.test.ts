@@ -295,3 +295,173 @@ it("refreshes the cache on demand while already connected", async () => {
   await vi.waitFor(() => expect(cache.stored()?.envelope).toEqual(second));
   expect(connection.getState().status).toBe("connected");
 });
+
+it("submits a vault and advances the cached revision on success", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore();
+  const cache = memoryCacheStore();
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await connection.pair("ABCD2345");
+  await vi.waitFor(() => expect(cache.stored()?.envelope).toEqual(first));
+
+  const result = await connection.submit(first.vault);
+  expect(result.ok).toBe(true);
+  if (result.ok) {
+    expect(result.envelope.syncRevision).toBe(2);
+  }
+  expect(service.submissions[0]?.syncRevision).toBe(1);
+  expect(cache.stored()?.envelope.syncRevision).toBe(2);
+  expect(connection.getState().syncRevision).toBe(2);
+});
+
+it("reports a conflict and refreshes the cache to the latest revision", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore();
+  const cache = memoryCacheStore();
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await connection.pair("ABCD2345");
+  await vi.waitFor(() => expect(cache.stored()?.envelope).toEqual(first));
+
+  service.setEnvelope({ ...first, syncRevision: 2 }, { broadcast: false });
+  await expect(connection.submit(first.vault)).resolves.toEqual({
+    ok: false,
+    reason: "conflict",
+  });
+  await vi.waitFor(() => expect(cache.stored()?.envelope.syncRevision).toBe(2));
+});
+
+it("reports authChanged to the envelope consumer when the authentication revision rises", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore();
+  const cache = memoryCacheStore();
+  const reported: Array<{ syncRevision: number; authChanged: boolean }> = [];
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+    onEnvelope: async (envelope, info) => {
+      reported.push({ syncRevision: envelope.syncRevision, authChanged: info.authChanged });
+    },
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await connection.pair("ABCD2345");
+  await vi.waitFor(() => expect(reported).toHaveLength(1));
+  expect(reported[0]).toEqual({ syncRevision: 1, authChanged: false });
+
+  service.setEnvelope({ ...first, syncRevision: 2, authRevision: 2 });
+  await vi.waitFor(() => expect(reported).toHaveLength(2));
+  expect(reported[1]).toEqual({ syncRevision: 2, authChanged: true });
+});
+
+it("does not treat the echo of its own auth-bumping submit as a remote credential change", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore(grantedCredential);
+  const cache = memoryCacheStore({ envelope: first, cachedAt: 1_700_000_000_000 });
+  const reported: Array<{ syncRevision: number; authChanged: boolean }> = [];
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let gatePut = false;
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+    fetch: async (input, init) => {
+      const shouldGate = gatePut && init?.method === "PUT";
+      if (shouldGate) {
+        gatePut = false;
+      }
+      const response = await fetch(input, init);
+      if (shouldGate) {
+        await gate;
+      }
+      return response;
+    },
+    onEnvelope: async (envelope, info) => {
+      reported.push({ syncRevision: envelope.syncRevision, authChanged: info.authChanged });
+    },
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await vi.waitFor(() => expect(connection.getState().status).toBe("connected"));
+
+  gatePut = true;
+  const submitting = connection.submit(first.vault, { authChanged: true });
+  await vi.waitFor(() => expect(gatePut).toBe(false));
+  expect(reported).toHaveLength(0);
+
+  release();
+  await expect(submitting).resolves.toMatchObject({ ok: true });
+  expect(reported).toHaveLength(0);
+  expect(connection.getState()).toMatchObject({ syncRevision: 2, authRevision: 2 });
+
+  service.setEnvelope({ ...first, syncRevision: 3, authRevision: 3 });
+  await vi.waitFor(() => expect(reported).toHaveLength(1));
+  expect(reported[0]).toEqual({ syncRevision: 3, authChanged: true });
+});
+
+it("discards a stale fetch response overtaken by a newer submit", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore(grantedCredential);
+  const cache = memoryCacheStore({ envelope: first, cachedAt: 1_700_000_000_000 });
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let gateNextGet = false;
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+    fetch: async (input, init) => {
+      const shouldGate = gateNextGet && init?.method === undefined;
+      if (shouldGate) {
+        gateNextGet = false;
+      }
+      const response = await fetch(input, init);
+      if (shouldGate) {
+        await gate;
+      }
+      return response;
+    },
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await vi.waitFor(() => expect(connection.getState().status).toBe("connected"));
+
+  gateNextGet = true;
+  const refreshing = connection.ensureConnected();
+  await vi.waitFor(() => expect(gateNextGet).toBe(false));
+
+  const submitted = await connection.submit(first.vault);
+  expect(submitted.ok).toBe(true);
+  release();
+  await refreshing;
+
+  expect(cache.stored()?.envelope.syncRevision).toBe(2);
+  expect(connection.getState().syncRevision).toBe(2);
+});

@@ -6,6 +6,7 @@ import {
   vaultEntrySchema,
   vaultSettingsSchema,
 } from "@stay-key/core";
+import { partitionSettingsUpdate } from "@stay-key/ui/settings-options";
 import { z } from "zod";
 
 import { readActiveTabHost } from "@/shared/chrome/active-tab";
@@ -25,6 +26,10 @@ import {
 import {
   resetSessionPin,
   saveSessionPayload,
+  submitSessionPayload,
+  submitSessionPin,
+  submitSessionRecoveryCredentials,
+  submitSessionSettings,
   updateSessionRecoveryCredentials,
   updateSessionSettings,
 } from "@/shared/session/session-operations";
@@ -33,9 +38,15 @@ import {
   watchChromeSessionRemoval,
 } from "@/shared/session/session-persistence";
 import { chromeDesktopConnection } from "@/shared/sync/chrome-desktop-connection";
-import { chromeDesktopMigration } from "@/shared/sync/chrome-desktop-migration";
+import {
+  chromeDesktopMigration,
+  readMigrationRecord,
+} from "@/shared/sync/chrome-desktop-migration";
 import { createVault, unlockWithPin, unlockWithRecoveryAnswer } from "@/shared/vault/vault";
 
+import { readPreferences, writePreferences } from "./preferences";
+
+import type { ExtensionPreferences } from "./preferences";
 import type { DesktopConnection } from "@/shared/sync/desktop-connection";
 import type { DesktopMigration } from "@/shared/sync/desktop-migration";
 import type { LockReason, StayKeyAppInfo, StayKeyState, SyncStatus } from "@stay-key/ui/client";
@@ -78,6 +89,7 @@ const requestSchema = z.discriminatedUnion("type", [
 
 let activeHost: string | undefined;
 let lockReason: LockReason | undefined;
+let preferences: ExtensionPreferences | undefined;
 let activeConnection: DesktopConnection = chromeDesktopConnection;
 let activeMigration: DesktopMigration = chromeDesktopMigration;
 const REVISION_KEY = "stay-key.client-revision";
@@ -140,10 +152,19 @@ function syncState(): StayKeyState["sync"] {
   };
 }
 
-function ensureWritable(): void {
-  if (syncState().readOnly) {
+async function writeMode(): Promise<"local" | "sync"> {
+  const status = syncStatus();
+  if (status === "local-only") {
+    return "local";
+  }
+  if (status !== "connected") {
     throw new Error("Desktop 不可用，扩展处于只读状态。请恢复连接后再修改。");
   }
+  const record = await readMigrationRecord();
+  if (record?.status !== "completed") {
+    throw new Error("请先完成迁移，再修改保险库。");
+  }
+  return "sync";
 }
 
 function snapshot(): StayKeyState {
@@ -159,9 +180,14 @@ function snapshot(): StayKeyState {
     settings: {
       idleLockMs: state.vault?.settings.idleLockMs ?? DEFAULT_IDLE_LOCK_MS,
       clipboardClearMs: state.vault?.settings.clipboardClearMs ?? DEFAULT_CLIPBOARD_CLEAR_MS,
-      listMaskEnabled: state.vault?.settings.listMaskEnabled ?? DEFAULT_LIST_MASK_ENABLED,
+      listMaskEnabled:
+        preferences?.listMaskEnabled ??
+        state.vault?.settings.listMaskEnabled ??
+        DEFAULT_LIST_MASK_ENABLED,
       currentSiteSegmentEnabled:
-        state.vault?.settings.currentSiteSegmentEnabled ?? DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
+        preferences?.currentSiteSegmentEnabled ??
+        state.vault?.settings.currentSiteSegmentEnabled ??
+        DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
     },
     recoveryQuestion: state.vault?.recoveryQuestion,
     pinCooldownUntil: state.vault?.masterCooldownUntil,
@@ -236,6 +262,7 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
   }
   switch (request.type) {
     case "hydrate":
+      preferences = await readPreferences();
       await chromeVaultSession.hydrate();
       return undefined;
     case "create-vault": {
@@ -276,23 +303,56 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
     case "check-idle-lock":
       return checkVaultIdleLockNow(false);
     case "save-entries": {
-      ensureWritable();
+      const mode = await writeMode();
       const state = chromeVaultSession.getState();
       if (!state.unlocked || state.sessionId !== request.sessionId) {
         return false;
       }
       const stamp = chromeVaultSession.stamp();
-      return saveSessionPayload({ entries: request.entries }, stamp, { cancelOnLock: true });
+      return mode === "local"
+        ? saveSessionPayload({ entries: request.entries }, stamp, { cancelOnLock: true })
+        : submitSessionPayload({ entries: request.entries }, activeConnection);
     }
-    case "update-settings":
-      ensureWritable();
-      return updateSessionSettings(request.partial);
-    case "reset-pin":
-      ensureWritable();
-      return resetSessionPin(request.pin);
-    case "update-recovery":
-      ensureWritable();
-      return updateSessionRecoveryCredentials(request.question, request.answer);
+    case "update-settings": {
+      const { security, display } = partitionSettingsUpdate(request.partial);
+      let applied = true;
+      if (Object.keys(security).length > 0) {
+        const mode = await writeMode();
+        applied =
+          mode === "local"
+            ? await updateSessionSettings(security)
+            : await submitSessionSettings(security, activeConnection);
+      }
+      if (Object.keys(display).length > 0) {
+        const vaultSettings = chromeVaultSession.getState().vault?.settings;
+        preferences = {
+          listMaskEnabled:
+            preferences?.listMaskEnabled ??
+            vaultSettings?.listMaskEnabled ??
+            DEFAULT_LIST_MASK_ENABLED,
+          currentSiteSegmentEnabled:
+            preferences?.currentSiteSegmentEnabled ??
+            vaultSettings?.currentSiteSegmentEnabled ??
+            DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
+          ...display,
+        };
+        await writePreferences(preferences);
+        broadcast();
+      }
+      return applied;
+    }
+    case "reset-pin": {
+      const mode = await writeMode();
+      return mode === "local"
+        ? resetSessionPin(request.pin)
+        : submitSessionPin(request.pin, activeConnection);
+    }
+    case "update-recovery": {
+      const mode = await writeMode();
+      return mode === "local"
+        ? updateSessionRecoveryCredentials(request.question, request.answer)
+        : submitSessionRecoveryCredentials(request.question, request.answer, activeConnection);
+    }
     case "is-authorized": {
       const state = chromeVaultSession.getState();
       return state.unlocked && state.sessionId === request.sessionId;
@@ -352,6 +412,7 @@ export function registerVaultMessages(
     await revisionReady;
     await allocateRevision();
     await connection.init();
+    preferences = await readPreferences();
     await chromeVaultSession.hydrate();
     await migration.init();
   });

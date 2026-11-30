@@ -12,7 +12,10 @@ import { vaultFingerprint } from "./vault-fingerprint";
 
 import type { SyncEnvelope } from "@stay-key/protocol";
 
-async function applyEnvelope(envelope: SyncEnvelope): Promise<void> {
+async function applyEnvelope(
+  envelope: SyncEnvelope,
+  info: { authChanged: boolean },
+): Promise<void> {
   const record = await readMigrationRecord();
   const current = await readPersistedVault();
   if (record === undefined && current !== undefined) {
@@ -21,15 +24,23 @@ async function applyEnvelope(envelope: SyncEnvelope): Promise<void> {
   if (record !== undefined && record.status !== "completed") {
     return;
   }
-  if (current !== undefined && vaultFingerprint(current) === vaultFingerprint(envelope.vault)) {
+  if (
+    !info.authChanged &&
+    current !== undefined &&
+    vaultFingerprint(current) === vaultFingerprint(envelope.vault)
+  ) {
     return;
   }
   await writePersistedVault(envelope.vault);
   if (record === undefined) {
     await writeMigrationRecord({ status: "completed", source: "desktop" });
   }
-  if (!chromeVaultSession.getState().unlocked) {
+  if (info.authChanged) {
     await chromeVaultSession.lock();
+    await chromeVaultSession.hydrate();
+  } else if (chromeVaultSession.getState().unlocked) {
+    await chromeVaultSession.applyRemoteVault(envelope.vault);
+  } else {
     await chromeVaultSession.hydrate();
   }
 }
