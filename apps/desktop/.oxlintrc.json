@@ -1,9 +1,16 @@
 {
   "jsPlugins": [{ "name": "stay-key", "specifier": "./oxlint-plugin.mjs" }],
   "rules": {
-    "stay-key/no-receiver-bind": "error"
+    "stay-key/no-receiver-bind": "error",
+    "stay-key/no-hand-rolled-atomic-write": "error"
   },
   "overrides": [
+    {
+      "files": ["src/main/atomic-file.ts"],
+      "rules": {
+        "stay-key/no-hand-rolled-atomic-write": "off"
+      }
+    },
     {
       "files": ["src/renderer/**", "src/shared/**"],
       "rules": {
