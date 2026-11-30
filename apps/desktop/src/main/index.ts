@@ -3,18 +3,19 @@ import path from "node:path";
 import { SYNC_SERVICE_PORT } from "@stay-key/protocol";
 import { app, clipboard, dialog, ipcMain, powerMonitor, shell } from "electron";
 
-import { createAppLifecycle } from "./lifecycle";
+import { CLIENT_EVENT_CHANNEL, CLIENT_REQUEST_CHANNEL } from "@/shared/client-messages";
+
+import { resolveAssetUrls } from "./assets";
 import { createClientHost } from "./client-host";
 import { createSecretClipboard } from "./clipboard";
 import { createFileEnvelopeStorage } from "./envelope-storage";
+import { createAppLifecycle } from "./lifecycle";
 import { createPreferencesStorage } from "./preferences-storage";
-import { createMainWindow } from "./window";
 import { createMemorySessionStorage } from "./session-storage";
 import { startSyncService } from "./sync-service";
 import { createTray } from "./tray";
 import { createFileVaultStorage } from "./vault-storage";
-import { resolveAssetUrls } from "./assets";
-import { CLIENT_EVENT_CHANNEL, CLIENT_REQUEST_CHANNEL } from "@/shared/client-messages";
+import { createMainWindow } from "./window";
 
 import type { StayKeyAppInfo } from "@stay-key/ui/client";
 

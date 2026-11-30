@@ -4,12 +4,13 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { StayKeyApp, Toaster } from "@stay-key/ui";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { StayKeyApp, Toaster } from "@stay-key/ui";
 import { createClientHost } from "@/main/client-host";
 import { createDesktopStayKeyClient } from "@/renderer/stay-key-client";
+
 import { hostPorts, loopbackBridge, onboarding } from "./helpers";
 
 import type { ClientHostPorts } from "@/main/client-host";

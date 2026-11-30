@@ -1,14 +1,13 @@
 import * as React from "react";
-
 import { useNavigate } from "react-router";
 
+import { BrandHeader } from "../components/app-header";
+import { Screen, ScreenBody } from "../components/screen";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
-import { useStayKeyClient, useStayKeyState } from "../state";
-import { BrandHeader } from "../components/app-header";
 import { clearStagedAppPath, panelPaths, stageAppPath } from "../paths";
-import { Screen, ScreenBody } from "../components/screen";
+import { useStayKeyClient, useStayKeyState } from "../state";
 
 function formatCooldown(until: number | undefined): string {
   if (!until) {

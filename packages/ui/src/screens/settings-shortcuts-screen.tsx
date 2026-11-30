@@ -1,13 +1,12 @@
 import * as React from "react";
-
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
-import { Button } from "../components/ui/button";
-import { useStayKeyClient } from "../state";
 import { AppHeader } from "../components/app-header";
-import { panelPaths } from "../paths";
 import { Screen, ScreenBody, SectionLabel } from "../components/screen";
+import { Button } from "../components/ui/button";
+import { panelPaths } from "../paths";
+import { useStayKeyClient } from "../state";
 
 export function SettingsShortcutsScreen() {
   const navigate = useNavigate();

@@ -1,11 +1,11 @@
+import { StayKeyApp, Toaster } from "@stay-key/ui";
+import { ThemeProvider } from "next-themes";
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 
-import { ThemeProvider } from "next-themes";
-
-import { StayKeyApp, Toaster } from "@stay-key/ui";
 import { createLastPagePreference } from "./last-page";
 import { createDesktopStayKeyClient } from "./stay-key-client";
+
 import "@stay-key/ui/styles.css";
 
 const root = document.getElementById("root");

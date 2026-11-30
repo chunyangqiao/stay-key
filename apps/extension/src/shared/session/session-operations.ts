@@ -1,10 +1,10 @@
-import { chromeVaultSession } from "./session-persistence";
 import {
   resetPin,
   saveVaultPayload,
   updateRecoveryCredentials,
   updateVaultSettings,
 } from "../vault/vault";
+import { chromeVaultSession } from "./session-persistence";
 
 import type { PersistedVault, VaultPayload, VaultSettings } from "@stay-key/core";
 

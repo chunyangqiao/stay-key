@@ -1,11 +1,11 @@
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
+import { AppHeader } from "../components/app-header";
+import { Screen, ScreenBody } from "../components/screen";
+import { panelPaths } from "../paths";
 import { clipboardClearOptionsMs } from "../settings-options";
 import { useStayKeyClient, useStayKeyState } from "../state";
-import { AppHeader } from "../components/app-header";
-import { panelPaths } from "../paths";
-import { Screen, ScreenBody } from "../components/screen";
 import { SettingsOptionList } from "./settings-shell";
 
 export function SettingsClipboardScreen() {

@@ -10,7 +10,6 @@ import { WebSocket, WebSocketServer } from "ws";
 
 import { createSerialQueue } from "./serial-queue";
 
-import type { IncomingMessage, ServerResponse } from "node:http";
 import type { EnvelopeStorage } from "./envelope-storage";
 import type {
   SyncConflictError,
@@ -19,6 +18,7 @@ import type {
   SyncEvent,
   SyncServiceHealth,
 } from "@stay-key/protocol";
+import type { IncomingMessage, ServerResponse } from "node:http";
 
 const MAX_REQUEST_BYTES = 32 * 1024 * 1024;
 

@@ -1,18 +1,19 @@
-import { useNavigate } from "react-router";
 import { ChevronRight, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
+import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
+import { AppHeader } from "../components/app-header";
+import { Screen, ScreenBody, ScreenFooter, SectionLabel } from "../components/screen";
 import { Button } from "../components/ui/button";
 import { Switch } from "../components/ui/switch";
+import { panelPaths } from "../paths";
 import { idleLockOptionsMs } from "../settings-options";
 import { useStayKeyClient, useStayKeyState } from "../state";
-import type { StayKeyClient } from "../client";
-import { AppHeader } from "../components/app-header";
-import { panelPaths } from "../paths";
-import { Screen, ScreenBody, ScreenFooter, SectionLabel } from "../components/screen";
 import { SettingsEntryFileSection } from "./settings-entry-file";
 import { SettingsGroup, SettingsNavRow, SettingsStaticRow } from "./settings-shell";
+
+import type { StayKeyClient } from "../client";
 
 export function SettingsHubScreen() {
   const navigate = useNavigate();

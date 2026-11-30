@@ -1,13 +1,12 @@
+import { isValidPin } from "@stay-key/core";
 import * as React from "react";
-
 import { useNavigate } from "react-router";
 
-import { Button } from "../components/ui/button";
-import { isValidPin } from "@stay-key/core";
-import { useStayKeyClient, useStayKeyState } from "../state";
 import { PinOtp } from "../components/pin-otp";
-import { panelPaths } from "../paths";
 import { Screen, ScreenBody } from "../components/screen";
+import { Button } from "../components/ui/button";
+import { panelPaths } from "../paths";
+import { useStayKeyClient, useStayKeyState } from "../state";
 
 export function UnlockScreen() {
   const navigate = useNavigate();

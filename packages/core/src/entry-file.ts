@@ -1,4 +1,5 @@
 import { createEntry, type EntryFields } from "./entries";
+
 import type { VaultEntry } from "./vault-types";
 
 const ENTRY_FILE_VERSION = 1;

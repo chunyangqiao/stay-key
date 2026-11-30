@@ -1,6 +1,5 @@
-import * as React from "react";
-
 import { ArrowLeft } from "lucide-react";
+import * as React from "react";
 
 import { useStayKeyState } from "../state";
 import { Button } from "./ui/button";

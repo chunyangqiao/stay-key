@@ -1,12 +1,11 @@
 import * as React from "react";
-
 import { MemoryRouter, useLocation } from "react-router";
 import { toast } from "sonner";
 
+import { useIdleLock } from "./hooks/use-idle-lock";
 import { entryPathForRegion, sessionRegion } from "./paths";
 import { PanelRoutes } from "./routes";
 import { StayKeyProvider, useStayKeyClient, useStayKeyState } from "./state";
-import { useIdleLock } from "./hooks/use-idle-lock";
 
 import type { StayKeyClient } from "./client";
 

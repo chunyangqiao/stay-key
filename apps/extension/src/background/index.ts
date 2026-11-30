@@ -1,4 +1,5 @@
 import { watchChromeSystemLock } from "@/shared/session/session-persistence";
+
 import { checkVaultIdleLock, lockVault, registerVaultMessages } from "./messages";
 
 registerVaultMessages();

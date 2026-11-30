@@ -1,10 +1,10 @@
-import { useNavigate } from "react-router";
 import { useTheme } from "next-themes";
+import { useNavigate } from "react-router";
 
-import { themeOptions, type ThemePreference } from "../settings-options";
 import { AppHeader } from "../components/app-header";
-import { panelPaths } from "../paths";
 import { Screen, ScreenBody, SectionLabel } from "../components/screen";
+import { panelPaths } from "../paths";
+import { themeOptions, type ThemePreference } from "../settings-options";
 import { SettingsOptionList } from "./settings-shell";
 
 export function SettingsGeneralScreen() {

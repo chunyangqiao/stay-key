@@ -1,6 +1,12 @@
-import * as React from "react";
-
-import { useNavigate } from "react-router";
+import {
+  addEntry,
+  deleteEntry,
+  parseEntryDraft,
+  parseTags,
+  updateEntry,
+  type EntryDraft,
+  type VaultEntry,
+} from "@stay-key/core";
 import {
   ArrowLeft,
   ChevronRight,
@@ -16,10 +22,14 @@ import {
   Tag,
   User,
 } from "lucide-react";
+import * as React from "react";
+import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
+import { BrandHeader } from "../components/app-header";
+import { EntryTags } from "../components/entry-tags";
+import { Screen, ScreenBody, ScreenFooter } from "../components/screen";
 import { Badge } from "../components/ui/badge";
-import { cn } from "../utils";
 import { Button } from "../components/ui/button";
 import {
   Empty,
@@ -30,23 +40,12 @@ import {
 } from "../components/ui/empty";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
-import {
-  addEntry,
-  deleteEntry,
-  parseEntryDraft,
-  parseTags,
-  updateEntry,
-  type EntryDraft,
-  type VaultEntry,
-} from "@stay-key/core";
 import { searchEntries } from "../entries/entries";
 import { filterEntriesForHost, hostsMatch } from "../entries/host-match";
 import { maskAccount } from "../entries/mask";
-import { useStayKeyClient, useStayKeyState } from "../state";
-import { BrandHeader } from "../components/app-header";
 import { panelPaths } from "../paths";
-import { EntryTags } from "../components/entry-tags";
-import { Screen, ScreenBody, ScreenFooter } from "../components/screen";
+import { useStayKeyClient, useStayKeyState } from "../state";
+import { cn } from "../utils";
 
 type EditorMode = { kind: "closed" } | { kind: "create" } | { kind: "edit"; entry: VaultEntry };
 

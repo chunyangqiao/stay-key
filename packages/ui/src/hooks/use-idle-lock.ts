@@ -1,5 +1,4 @@
 import * as React from "react";
-
 import { toast } from "sonner";
 
 import { useStayKeyClient, useStayKeyState } from "../state";

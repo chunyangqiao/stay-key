@@ -1,7 +1,7 @@
 import { stageAppPath } from "@stay-key/ui/paths";
 
-import type { StayKeyClient } from "@stay-key/ui/client";
 import type { StayKeyBridge } from "@/shared/client-messages";
+import type { StayKeyClient } from "@stay-key/ui/client";
 
 export type LastPagePreference = {
   load(): Promise<void>;

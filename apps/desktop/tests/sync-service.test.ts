@@ -1,12 +1,12 @@
-import { chmod, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { once } from "node:events";
+import { chmod, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { SYNC_PROTOCOL_VERSION, SYNC_SERVICE_PATHS, parseSyncEnvelope } from "@stay-key/protocol";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { WebSocket } from "ws";
 
-import { SYNC_PROTOCOL_VERSION, SYNC_SERVICE_PATHS, parseSyncEnvelope } from "@stay-key/protocol";
 import { createClientHost } from "@/main/client-host";
 import { createFileEnvelopeStorage } from "@/main/envelope-storage";
 import { startSyncService } from "@/main/sync-service";

@@ -1,14 +1,13 @@
-import * as React from "react";
-
-import { useNavigate } from "react-router";
 import { ChevronDown } from "lucide-react";
+import * as React from "react";
+import { useNavigate } from "react-router";
 
+import { AppHeader } from "../components/app-header";
+import { Screen, ScreenBody } from "../components/screen";
 import { Button } from "../components/ui/button";
+import { panelPaths } from "../paths";
 import { GITHUB_ISSUES_URL } from "../settings-options";
 import { useStayKeyClient, useStayKeyState } from "../state";
-import { AppHeader } from "../components/app-header";
-import { panelPaths } from "../paths";
-import { Screen, ScreenBody } from "../components/screen";
 
 export function SettingsAboutScreen() {
   const navigate = useNavigate();

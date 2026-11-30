@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { createClientHost } from "@/main/client-host";
+
 import { hostPorts, onboarding } from "./helpers";
 
 import type { ClientHostPorts } from "@/main/client-host";

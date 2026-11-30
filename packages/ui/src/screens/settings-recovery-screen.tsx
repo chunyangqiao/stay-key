@@ -1,19 +1,18 @@
+import { RECOVERY_ANSWER_MIN_LENGTH } from "@stay-key/core";
 import * as React from "react";
-
 import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
+import { AppHeader } from "../components/app-header";
+import { Screen, ScreenBody } from "../components/screen";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Textarea } from "../components/ui/textarea";
-import { RECOVERY_ANSWER_MIN_LENGTH } from "@stay-key/core";
 import { getErrorMessage } from "../error-message";
-import { useStayKeyClient, useStayKeyState } from "../state";
-import { AppHeader } from "../components/app-header";
 import { panelPaths } from "../paths";
-import { Screen, ScreenBody } from "../components/screen";
+import { useStayKeyClient, useStayKeyState } from "../state";
 
 export function SettingsRecoveryScreen() {
   const navigate = useNavigate();
