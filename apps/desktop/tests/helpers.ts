@@ -22,6 +22,8 @@ export function hostPorts(dir: string, overrides: Partial<ClientHostPorts> = {})
     }),
     openExternalUrl: async () => undefined,
     copySecret: async () => undefined,
+    selectEntryFileToOpen: async () => undefined,
+    selectEntryFileToSave: async () => undefined,
     vaultStorage: createFileVaultStorage(path.join(dir, "vault.json")),
     sessionStorage: createMemorySessionStorage(),
     preferences: createPreferencesStorage(path.join(dir, "preferences.json")),

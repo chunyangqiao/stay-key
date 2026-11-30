@@ -88,11 +88,8 @@ export type StayKeyClient = {
   isAuthorized(sessionId: string): Promise<boolean>;
   copyText(value: string): Promise<void>;
   getActiveHost(): Promise<string | undefined>;
-  readEntryFile(): Promise<string>;
-  writeEntryFile(
-    contents: string,
-    stillCurrent: () => boolean | Promise<boolean>,
-  ): Promise<boolean>;
+  readEntryFile(sessionId: string): Promise<string | undefined>;
+  writeEntryFile(sessionId: string): Promise<boolean>;
   getAppInfo(): Promise<StayKeyAppInfo>;
   getActionShortcut(): Promise<string | undefined>;
   openShortcutsPage(): Promise<boolean>;

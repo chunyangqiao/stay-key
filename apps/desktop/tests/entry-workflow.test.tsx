@@ -1,22 +1,31 @@
 // @vitest-environment jsdom
 import { webcrypto } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { StayKeyApp } from "@stay-key/ui";
+import { StayKeyApp, Toaster } from "@stay-key/ui";
 import { createClientHost } from "@/main/client-host";
 import { createDesktopStayKeyClient } from "@/renderer/stay-key-client";
 import { hostPorts, loopbackBridge, onboarding } from "./helpers";
+
+import type { ClientHostPorts } from "@/main/client-host";
 
 let userDataDir: string;
 
 beforeEach(async () => {
   // jsdom's crypto lacks subtle; the real host needs Node's webcrypto.
   vi.stubGlobal("crypto", webcrypto);
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addListener: () => undefined,
+    removeListener: () => undefined,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
   userDataDir = await mkdtemp(path.join(tmpdir(), "stay-key-workflow-"));
 });
 
@@ -26,13 +35,14 @@ afterEach(async () => {
   await rm(userDataDir, { recursive: true, force: true });
 });
 
-async function unlockedApp() {
+async function unlockedApp(ports: Partial<ClientHostPorts> = {}) {
   const copied: { value: string; clearAfterMs: number }[] = [];
   const host = createClientHost(
     hostPorts(userDataDir, {
       copySecret: async (value, clearAfterMs) => {
         copied.push({ value, clearAfterMs });
       },
+      ...ports,
     }),
   );
   // create-vault alone leaves hydrated false; the app hydrates before any vault operation.
@@ -42,7 +52,12 @@ async function unlockedApp() {
     throw new Error(created.error);
   }
   const client = createDesktopStayKeyClient(loopbackBridge(host));
-  render(<StayKeyApp client={client} />);
+  render(
+    <>
+      <StayKeyApp client={client} />
+      <Toaster />
+    </>,
+  );
   await screen.findByRole("button", { name: "保存密码" });
   return { host, client, copied, sessionId: created.state.sessionId ?? "" };
 }
@@ -76,6 +91,76 @@ const entry = {
   tags: ["工作"],
   updatedAt: "2026-11-29T00:00:00.000Z",
 };
+
+it("确认明文警告后才选择导出位置，文件只包含非空条目的公开格式字段", async () => {
+  const file = path.join(userDataDir, "entries.json");
+  const selectEntryFileToSave = vi.fn(async () => file);
+  const { host, sessionId } = await unlockedApp({ selectEntryFileToSave });
+  await host.handle({
+    type: "save-entries",
+    entries: [entry, { ...entry, id: "empty", host: "", username: "", password: "" }],
+    sessionId,
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
+  fireEvent.click(await screen.findByRole("button", { name: "导出条目" }));
+  expect(await screen.findByText(/导出的文件包含明文密码/)).toBeTruthy();
+  expect(selectEntryFileToSave).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("button", { name: "继续导出" }));
+  await waitFor(async () => {
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({
+      version: 1,
+      entries: [{ host: "example.com", username: "alice", password: "s3cret", tags: ["工作"] }],
+    });
+  });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "继续导出" })).toBeNull());
+});
+
+it("拒绝无效的条目文件，并在确认后合并有效文件而不覆盖已有条目", async () => {
+  const file = path.join(userDataDir, "entries.json");
+  await writeFile(file, '{"version":2,"entries":[]}');
+  const { host, client, sessionId } = await unlockedApp({
+    selectEntryFileToOpen: async () => file,
+  });
+  const untouched = { ...entry, id: "untouched", host: "untouched.example" };
+  await host.handle({ type: "save-entries", entries: [entry, untouched], sessionId });
+
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
+  const importButton = await screen.findByRole("button", { name: "导入条目" });
+  fireEvent.click(importButton);
+  expect(await screen.findByText("版本不受支持")).toBeTruthy();
+  expect(client.getSnapshot().entries).toEqual([entry, untouched]);
+
+  const duplicate = {
+    host: "example.com",
+    username: "alice",
+    password: "s3cret",
+    tags: ["工作"],
+  };
+  await writeFile(
+    file,
+    JSON.stringify({
+      version: 1,
+      entries: [
+        duplicate,
+        { host: "", username: "", password: "", tags: ["空"] },
+        { ...duplicate, password: "different" },
+      ],
+    }),
+  );
+  fireEvent.click(importButton);
+  expect(await screen.findByText(/将新增 1 条条目，跳过 1 条/)).toBeTruthy();
+  expect(client.getSnapshot().entries).toEqual([entry, untouched]);
+
+  fireEvent.click(screen.getByRole("button", { name: "导入" }));
+  expect(await screen.findByText("已新增 1 条，跳过 1 条。")).toBeTruthy();
+  expect(client.getSnapshot().entries).toEqual([
+    entry,
+    untouched,
+    expect.objectContaining({ ...duplicate, password: "different" }),
+  ]);
+});
 
 it("复制账号和密码只走窄能力剪贴板，并按偏好延时清除", async () => {
   const { host, copied, sessionId } = await unlockedApp();

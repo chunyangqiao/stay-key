@@ -16,7 +16,7 @@ The extension UI is currently Simplified Chinese.
 - **Current site** — list entries that match the active tab, including parent domains and subdomains. When nothing is saved yet, create an entry pre-filled with that host.
 - **Search** — find entries by host, username, or tag.
 - **Entries** — create, edit, and delete entries with a host, username, password, and tags.
-- **Import and export** — save every entry to a plaintext JSON file, or merge a file of the same shape back into the vault. An exact match is skipped. Entries are not overwritten or deleted. The file has no PIN, recovery question, or settings.
+- **Import and export** — use **Settings → Data** in either the extension or Desktop to export non-empty entries as plaintext JSON or merge an entry file into the vault. Desktop uses native file dialogs. Exact matches are skipped, existing entries are not overwritten or deleted, and the file has no PIN, recovery materials, or vault settings.
 - **Masked lists** — usernames are partially masked, and passwords stay out of list views.
 - **Copy** — copy an account or password. Stay Key clears the clipboard after a short delay if that value is still there. You can choose 15, 30, or 60 seconds; the default is 30.
 - **Unlock** — a 6-digit PIN, or the recovery question and answer you write during setup. Using the answer asks you to set a new PIN.

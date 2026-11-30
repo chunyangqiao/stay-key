@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import { app, clipboard, ipcMain, powerMonitor, shell } from "electron";
+import { app, clipboard, dialog, ipcMain, powerMonitor, shell } from "electron";
 
 import { createAppLifecycle } from "./lifecycle";
 import { createClientHost } from "./client-host";
@@ -20,6 +20,7 @@ declare const MAIN_WINDOW_VITE_NAME: string;
 
 const rendererDir = path.join(__dirname, "../renderer", MAIN_WINDOW_VITE_NAME);
 const IDLE_CHECK_INTERVAL_MS = 10_000;
+const ENTRY_FILE_FILTERS = [{ name: "JSON", extensions: ["json"] }];
 
 function appInfo(): StayKeyAppInfo {
   return {
@@ -66,6 +67,22 @@ async function start(): Promise<void> {
     getAppInfo: appInfo,
     openExternalUrl: (url) => shell.openExternal(url),
     copySecret: (value, clearAfterMs) => secretClipboard.copy(value, clearAfterMs),
+    async selectEntryFileToOpen() {
+      const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+        title: "导入条目",
+        properties: ["openFile"],
+        filters: ENTRY_FILE_FILTERS,
+      });
+      return canceled ? undefined : filePaths[0];
+    },
+    async selectEntryFileToSave() {
+      const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+        title: "导出条目",
+        defaultPath: "stay-key-entries.json",
+        filters: ENTRY_FILE_FILTERS,
+      });
+      return canceled ? undefined : filePath;
+    },
     vaultStorage: createFileVaultStorage(path.join(app.getPath("userData"), "vault.json")),
     sessionStorage: createMemorySessionStorage(),
     preferences,

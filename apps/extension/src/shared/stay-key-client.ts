@@ -1,3 +1,4 @@
+import { serializeEntryFile } from "@stay-key/core";
 import {
   createInitialState,
   type StayKeyClient,
@@ -47,6 +48,10 @@ export function createChromeStayKeyClient(): StayKeyClient {
       publish(response.state, response.revision);
     }
     return response.result as T | undefined;
+  }
+
+  async function isAuthorized(sessionId: string): Promise<boolean> {
+    return (await send<boolean>({ type: "is-authorized", sessionId }, false)) === true;
   }
 
   const onMessage = (message: unknown) => {
@@ -133,9 +138,7 @@ export function createChromeStayKeyClient(): StayKeyClient {
     async updateRecoveryCredentials(question, answer) {
       return (await send<boolean>({ type: "update-recovery", question, answer })) === true;
     },
-    async isAuthorized(sessionId) {
-      return (await send<boolean>({ type: "is-authorized", sessionId }, false)) === true;
-    },
+    isAuthorized,
     async copyText(value) {
       await send({ type: "copy-text", value }, false);
     },
@@ -143,9 +146,19 @@ export function createChromeStayKeyClient(): StayKeyClient {
       const host = await send<string>({ type: "get-active-host" });
       return typeof host === "string" ? host : undefined;
     },
-    readEntryFile,
-    writeEntryFile(contents, stillCurrent) {
-      return writeEntryFile(contents, stillCurrent, window);
+    async readEntryFile(sessionId) {
+      if (!(await isAuthorized(sessionId))) {
+        return undefined;
+      }
+      const contents = await readEntryFile();
+      return (await isAuthorized(sessionId)) ? contents : undefined;
+    },
+    writeEntryFile(sessionId) {
+      return writeEntryFile(
+        serializeEntryFile(state.entries),
+        () => isAuthorized(sessionId),
+        window,
+      );
     },
     async getAppInfo() {
       const info = await send({ type: "get-app-info" }, false);

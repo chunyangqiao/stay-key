@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+
 import {
   createVaultService,
   createVaultSession,
@@ -5,6 +7,7 @@ import {
   DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
   DEFAULT_IDLE_LOCK_MS,
   DEFAULT_LIST_MASK_ENABLED,
+  serializeEntryFile,
   vaultEntrySchema,
   vaultSettingsSchema,
 } from "@stay-key/core";
@@ -12,6 +15,7 @@ import { panelPaths } from "@stay-key/ui/paths";
 import { clipboardClearOptionsMs, idleLockOptionsMs } from "@stay-key/ui/settings-options";
 import { z } from "zod";
 
+import { saveDesktopEntryFile } from "./entry-file";
 import { createSerialQueue } from "./serial-queue";
 import {
   CLIENT_MESSAGE_CHANNEL,
@@ -55,6 +59,8 @@ const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("reset-pin"), pin: z.string() }),
   z.object({ type: z.literal("update-recovery"), question: z.string(), answer: z.string() }),
   z.object({ type: z.literal("is-authorized"), sessionId: z.string() }),
+  z.object({ type: z.literal("read-entry-file"), sessionId: z.string() }),
+  z.object({ type: z.literal("write-entry-file"), sessionId: z.string() }),
   z.object({ type: z.literal("copy-text"), value: z.string() }),
   z.object({ type: z.literal("get-active-host") }),
   z.object({ type: z.literal("get-app-info") }),
@@ -91,6 +97,8 @@ export type ClientHostPorts = {
   getAppInfo(): StayKeyAppInfo;
   openExternalUrl(url: string): Promise<void>;
   copySecret(value: string, clearAfterMs: number): Promise<void>;
+  selectEntryFileToOpen(): Promise<string | undefined>;
+  selectEntryFileToSave(): Promise<string | undefined>;
   vaultStorage: VaultStorage;
   sessionStorage: VaultSessionStorage;
   preferences: PreferencesStorage;
@@ -110,9 +118,12 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
   const session = createVaultSession(ports.sessionStorage, ports.vaultStorage.read, now);
   const listeners = new Set<(event: ClientEvent) => void>();
   let lockReason: LockReason | undefined;
+  let pendingLocks = 0;
   let revision = 0;
   let preferences: DesktopPreferences | undefined;
   const enqueue = createSerialQueue();
+  // A native picker or a slow filesystem must not hold up locking the vault.
+  const enqueueEntryFile = createSerialQueue();
 
   async function ensurePreferences(): Promise<DesktopPreferences> {
     preferences ??= await ports.preferences.read();
@@ -166,6 +177,18 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
     await session.lock();
   }
 
+  function enqueueLock<T>(action: () => Promise<T>): Promise<T> {
+    // Let an in-flight vault write roll back before the queued lock clears the session.
+    pendingLocks += 1;
+    return enqueue(async () => {
+      try {
+        return await action();
+      } finally {
+        pendingLocks -= 1;
+      }
+    });
+  }
+
   async function checkIdleNow(touch: boolean): Promise<boolean> {
     const locked = await (touch ? session.touchActivity() : session.checkIdleLock());
     if (locked) {
@@ -175,11 +198,29 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
     return locked;
   }
 
+  function isAuthorized(sessionId: string): boolean {
+    const state = session.getState();
+    return pendingLocks === 0 && state.unlocked && state.sessionId === sessionId;
+  }
+
+  function checkEntryFileSession(sessionId: string): Promise<boolean> {
+    return enqueue(async () => {
+      if (!isAuthorized(sessionId)) {
+        return false;
+      }
+      await checkIdleNow(false);
+      return isAuthorized(sessionId);
+    });
+  }
+
   async function savePayload(payload: VaultPayload, stamp: number): Promise<boolean> {
     return (
       (await session.runUnlocked(stamp, async ({ dek, vault }) => {
-        const next = await vaultService.saveVaultPayload(dek, vault, payload, () =>
-          session.isCurrent(stamp),
+        const next = await vaultService.saveVaultPayload(
+          dek,
+          vault,
+          payload,
+          () => pendingLocks === 0 && session.isCurrent(stamp),
         );
         if (!next) {
           return false;
@@ -283,8 +324,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
       case "check-idle-lock":
         return checkIdleNow(false);
       case "save-entries": {
-        const state = session.getState();
-        if (!state.unlocked || state.sessionId !== request.sessionId) {
+        if (!isAuthorized(request.sessionId)) {
           return false;
         }
         return savePayload({ entries: request.entries }, session.stamp());
@@ -343,9 +383,34 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
             stillCurrent,
           ),
         );
-      case "is-authorized": {
-        const state = session.getState();
-        return state.unlocked && state.sessionId === request.sessionId;
+      case "is-authorized":
+        return isAuthorized(request.sessionId);
+      case "read-entry-file": {
+        const stillCurrent = () => checkEntryFileSession(request.sessionId);
+        if (!(await stillCurrent())) {
+          return undefined;
+        }
+        const file = await ports.selectEntryFileToOpen();
+        if (file === undefined || !(await stillCurrent())) {
+          return undefined;
+        }
+        const contents = await readFile(file, "utf8");
+        return (await stillCurrent()) ? contents : undefined;
+      }
+      case "write-entry-file": {
+        const stillCurrent = () => checkEntryFileSession(request.sessionId);
+        if (!(await stillCurrent())) {
+          return false;
+        }
+        const file = await ports.selectEntryFileToSave();
+        if (file === undefined || !(await stillCurrent())) {
+          return false;
+        }
+        const { sessionId, payload } = session.getState();
+        if (sessionId !== request.sessionId || !payload) {
+          return false;
+        }
+        return saveDesktopEntryFile(file, serializeEntryFile(payload.entries), stillCurrent);
       }
       case "copy-text": {
         const copied = await session.runUnlocked(session.stamp(), async ({ vault }) => {
@@ -366,9 +431,16 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
       if (!parsed.success) {
         return Promise.resolve({ ok: false, error: "请求格式不正确" });
       }
-      return enqueue(async () => {
+      const { data: request } = parsed;
+      const run =
+        request.type === "lock"
+          ? enqueueLock
+          : request.type === "read-entry-file" || request.type === "write-entry-file"
+            ? enqueueEntryFile
+            : enqueue;
+      return run(async () => {
         try {
-          const result = await dispatch(parsed.data);
+          const result = await dispatch(request);
           revision += 1;
           return { ok: true, state: snapshot(), result, revision };
         } catch (error) {
@@ -377,7 +449,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
       });
     },
     lock(reason) {
-      return enqueue(() => lockNow(reason));
+      return enqueueLock(() => lockNow(reason));
     },
     checkIdleLock() {
       return enqueue(() => checkIdleNow(false));
