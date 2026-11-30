@@ -12,11 +12,26 @@ export type LastPagePreference = {
 export function createLastPagePreference(bridge: StayKeyBridge): LastPagePreference {
   let saved: string | undefined;
 
+  async function save(path: string): Promise<void> {
+    try {
+      const response = await bridge.request({ type: "save-last-page", path });
+      if (response.ok && response.result === true) {
+        saved = path;
+      }
+    } catch {
+      // A lost preference write must not surface as an app error.
+    }
+  }
+
   return {
     async load() {
-      const response = await bridge.request({ type: "get-last-page" });
-      if (response.ok && typeof response.result === "string") {
-        saved = response.result;
+      try {
+        const response = await bridge.request({ type: "get-last-page" });
+        if (response.ok && typeof response.result === "string") {
+          saved = response.result;
+        }
+      } catch {
+        // A preference read must never block the vault UI.
       }
     },
     restoreOnUnlock(client) {
@@ -31,14 +46,7 @@ export function createLastPagePreference(bridge: StayKeyBridge): LastPagePrefere
       });
     },
     onAppPathChange(path) {
-      void bridge
-        .request({ type: "save-last-page", path })
-        .then((response) => {
-          if (response.ok && response.result === true) {
-            saved = path;
-          }
-        })
-        .catch(() => undefined);
+      void save(path);
     },
   };
 }

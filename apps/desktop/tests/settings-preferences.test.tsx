@@ -8,12 +8,14 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { StayKeyApp } from "@stay-key/ui";
+import { clearStagedAppPath } from "@stay-key/ui/paths";
 import { createClientHost } from "@/main/client-host";
 import { createLastPagePreference } from "@/renderer/last-page";
 import { createDesktopStayKeyClient } from "@/renderer/stay-key-client";
 import { hostPorts, loopbackBridge, onboarding } from "./helpers";
 
 import type { ClientHost } from "@/main/client-host";
+import type { StayKeyBridge } from "@/shared/client-messages";
 
 let userDataDir: string;
 let vaultFile: string;
@@ -29,6 +31,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   cleanup();
+  clearStagedAppPath();
   vi.unstubAllGlobals();
   await rm(userDataDir, { recursive: true, force: true });
 });
@@ -115,5 +118,33 @@ it("上次页面保存在本地，锁定后解锁与重启解锁都恢复到该�
   });
   await mountApp(restarted);
 
+  expect(await screen.findByRole("heading", { name: "设置" })).toBeTruthy();
+  // Drain the host queue so the fire-and-forget page save finishes before teardown.
+  await restarted.handle({ type: "get-last-page" });
+});
+
+it("偏好读写失败不阻塞保险库界面", async () => {
+  const host = createClientHost(hostPorts(userDataDir));
+  await host.handle({ type: "hydrate" });
+  const created = await host.handle({ type: "create-vault", input: onboarding });
+  if (!created.ok) {
+    throw new Error(created.error);
+  }
+  const real = loopbackBridge(host);
+  const failing: StayKeyBridge = {
+    request: (request) =>
+      request.type === "get-last-page" || request.type === "save-last-page"
+        ? Promise.reject(new Error("IPC unavailable"))
+        : real.request(request),
+    onState: (listener) => real.onState(listener),
+  };
+  const client = createDesktopStayKeyClient(failing);
+  const lastPage = createLastPagePreference(failing);
+  await lastPage.load();
+  lastPage.restoreOnUnlock(client);
+  render(<StayKeyApp client={client} onAppPathChange={lastPage.onAppPathChange} />);
+
+  expect(await screen.findByRole("button", { name: "保存密码" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
   expect(await screen.findByRole("heading", { name: "设置" })).toBeTruthy();
 });
