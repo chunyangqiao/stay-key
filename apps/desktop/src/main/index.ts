@@ -31,9 +31,8 @@ function appInfo(): StayKeyAppInfo {
 
 async function start(): Promise<void> {
   await app.whenReady();
-  const preferences = createPreferencesStorage(
-    path.join(app.getPath("userData"), "preferences.json"),
-  );
+  const userDataDir = app.getPath("userData");
+  const preferences = createPreferencesStorage(path.join(userDataDir, "preferences.json"));
   const initialPreferences = await preferences.read();
   const mainWindow = createMainWindow(path.join(__dirname, "preload.cjs"), {
     bounds: initialPreferences.windowBounds,
@@ -83,7 +82,8 @@ async function start(): Promise<void> {
       });
       return canceled ? undefined : filePath;
     },
-    vaultStorage: createFileVaultStorage(path.join(app.getPath("userData"), "vault.json")),
+    userDataDir,
+    vaultStorage: createFileVaultStorage(path.join(userDataDir, "vault.json")),
     sessionStorage: createMemorySessionStorage(),
     preferences,
   });

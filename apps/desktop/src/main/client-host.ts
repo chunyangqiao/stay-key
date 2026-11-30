@@ -99,6 +99,7 @@ export type ClientHostPorts = {
   copySecret(value: string, clearAfterMs: number): Promise<void>;
   selectEntryFileToOpen(): Promise<string | undefined>;
   selectEntryFileToSave(): Promise<string | undefined>;
+  userDataDir: string;
   vaultStorage: VaultStorage;
   sessionStorage: VaultSessionStorage;
   preferences: PreferencesStorage;
@@ -410,7 +411,12 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
         if (sessionId !== request.sessionId || !payload) {
           return false;
         }
-        return saveDesktopEntryFile(file, serializeEntryFile(payload.entries), stillCurrent);
+        return saveDesktopEntryFile(
+          file,
+          ports.userDataDir,
+          serializeEntryFile(payload.entries),
+          stillCurrent,
+        );
       }
       case "copy-text": {
         const copied = await session.runUnlocked(session.stamp(), async ({ vault }) => {
