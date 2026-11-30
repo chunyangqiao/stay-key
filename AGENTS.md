@@ -23,10 +23,11 @@
 
 ## Project Map
 
-Stay Key is a pnpm workspace (`apps/*`, `packages/*`). The root `stay-key` package is the product version anchor: Changesets keeps it, `@stay-key/core`, `@stay-key/ui`, `@stay-key/assets`, `@stay-key/extension`, and `@stay-key/desktop` in one `fixed` group. Today the workspace has five packages; the planned `packages/protocol` and its boundaries are in `docs/adr/0006-monorepo-package-boundaries.md`.
+Stay Key is a pnpm workspace (`apps/*`, `packages/*`). The root `stay-key` package is the product version anchor: Changesets keeps it, `@stay-key/core`, `@stay-key/ui`, `@stay-key/protocol`, `@stay-key/assets`, `@stay-key/extension`, and `@stay-key/desktop` in one `fixed` group. The workspace has six packages; package boundaries are in `docs/adr/0006-monorepo-package-boundaries.md`.
 
 - `packages/core` (`@stay-key/core`) holds the platform-independent vault v1 schema, crypto, and `createVaultService(storage)`. It must not import Chrome, DOM, or Electron APIs; clients inject a `VaultStorage` adapter. Its tests run in Node.
 - `packages/ui` (`@stay-key/ui`) holds the platform-neutral `StayKeyClient` contract and shared business pages. It must not import Chrome, Electron, or platform global APIs; hosts inject a client implementation. Its tests run in jsdom.
+- `packages/protocol` (`@stay-key/protocol`) holds the versioned sync envelope schema and runtime protocol-error model shared by the Desktop service and the Extension client. It must not import Chrome, DOM, or Electron APIs; its tests run in Node.
 - `packages/assets` (`@stay-key/assets`) holds the single copy of shared brand and static source assets (icons). It contains no code and no platform URLs; hosts copy or bundle the files at build time and inject runtime URLs into `ui` through `appInfo`.
 - `apps/extension` (`@stay-key/extension`) is the Manifest V3 Chrome extension. Paths below are relative to it.
   - `src/sidepanel` is the side panel for managing vault entries.

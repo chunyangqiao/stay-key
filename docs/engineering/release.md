@@ -2,7 +2,7 @@
 
 `main` publishes the stable extension. The packages stay private, so the release is the GitHub Release and its zip, not an npm publish.
 
-The root `stay-key` package owns the product version and the root `CHANGELOG.md`. All packages in its `fixed` group in [`.changeset/config.json`](../../.changeset/config.json), including `@stay-key/core`, `@stay-key/ui`, and `@stay-key/extension`, share that version. Write changesets against `"stay-key"`.
+The root `stay-key` package owns the product version and the root `CHANGELOG.md`. All packages in its `fixed` group in [`.changeset/config.json`](../../.changeset/config.json), including `@stay-key/core`, `@stay-key/ui`, `@stay-key/protocol`, and `@stay-key/extension`, share that version. Write changesets against `"stay-key"`.
 
 `.github/workflows/release.yml` is the source of truth for the job. This document is the contract around that job.
 
