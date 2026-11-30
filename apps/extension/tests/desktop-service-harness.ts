@@ -1,9 +1,12 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 
-import { SYNC_SERVICE_PATHS } from "@stay-key/protocol";
+import { createVaultService } from "@stay-key/core";
+import { SYNC_PROTOCOL_VERSION, SYNC_SERVICE_PATHS } from "@stay-key/protocol";
 import { WebSocketServer } from "ws";
 
+import type { PersistedVault, VaultEntry } from "@stay-key/core";
+import type { SyncEnvelope } from "@stay-key/protocol";
 import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { WebSocket } from "ws";
@@ -14,11 +17,45 @@ export type TestService = {
   url: string;
   pairings: string[];
   tokens: string[];
+  migrations: unknown[];
+  setEnvelope(envelope: SyncEnvelope, options?: { broadcast?: boolean }): void;
   dropConnections(): void;
   stop(): Promise<void>;
 };
 
 const services: TestService[] = [];
+
+export async function encryptedEnvelope(
+  pin: string,
+  entries: VaultEntry[] = [],
+  syncRevision = 1,
+): Promise<SyncEnvelope> {
+  let stored: PersistedVault | undefined;
+  const service = createVaultService({
+    read: async () => stored,
+    write: async (vault) => {
+      stored = vault;
+    },
+    clear: async () => {
+      stored = undefined;
+    },
+  });
+  const { dek, vault } = await service.createVault({
+    pin,
+    recoveryQuestion: "First pet",
+    recoveryAnswer: "Mochi the cat",
+  });
+  const withEntries =
+    entries.length > 0
+      ? ((await service.saveVaultPayload(dek, vault, { entries })) ?? vault)
+      : vault;
+  return {
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    syncRevision,
+    authRevision: 1,
+    vault: withEntries,
+  };
+}
 
 export async function startTestService(
   reply: (code: string) => PairingReply = () => ({
@@ -30,11 +67,44 @@ export async function startTestService(
       pairedAt: 1_000,
     },
   }),
+  initialEnvelope?: SyncEnvelope,
 ): Promise<TestService> {
   const pairings: string[] = [];
   const tokens: string[] = [];
+  const migrations: unknown[] = [];
   const sockets = new Set<WebSocket>();
+  let envelope = initialEnvelope;
+  let stopping: Promise<void> | undefined;
   const server = createServer((request, response) => {
+    if (request.method === "GET" && request.url === SYNC_SERVICE_PATHS.envelope) {
+      if (request.headers.authorization !== "Bearer token-1") {
+        response.writeHead(401, { "content-type": "application/json" });
+        response.end(JSON.stringify({ code: "not-paired" }));
+        return;
+      }
+      if (envelope === undefined) {
+        response.writeHead(204).end();
+        return;
+      }
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(envelope));
+      return;
+    }
+    if (request.method === "POST" && request.url === SYNC_SERVICE_PATHS.migration) {
+      void readBody(request)
+        .then((raw) => {
+          migrations.push(JSON.parse(raw));
+          response.writeHead(202, { "content-type": "application/json" });
+          response.end(JSON.stringify({ migrationId: "m-1", status: "pending" }));
+        })
+        .catch(() => response.writeHead(400).end());
+      return;
+    }
+    if (request.method === "GET" && request.url?.startsWith(`${SYNC_SERVICE_PATHS.migration}/`)) {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ migrationId: "m-1", status: "pending" }));
+      return;
+    }
     if (request.method !== "POST" || request.url !== SYNC_SERVICE_PATHS.pairing) {
       response.writeHead(404).end();
       return;
@@ -55,7 +125,13 @@ export async function startTestService(
     tokens.push(token ?? "");
     sockets.add(socket);
     socket.on("close", () => sockets.delete(socket));
-    socket.send(JSON.stringify({ type: "ready", syncRevision: 0, authRevision: 0 }));
+    socket.send(
+      JSON.stringify({
+        type: "ready",
+        syncRevision: envelope?.syncRevision ?? 0,
+        authRevision: envelope?.authRevision ?? 0,
+      }),
+    );
   });
 
   server.listen(0, "127.0.0.1");
@@ -66,20 +142,38 @@ export async function startTestService(
     url: `http://127.0.0.1:${String(address.port)}`,
     pairings,
     tokens,
+    migrations,
+    setEnvelope(next, options) {
+      envelope = next;
+      if (options?.broadcast === false) {
+        return;
+      }
+      const payload = JSON.stringify({
+        type: "envelope-updated",
+        syncRevision: next.syncRevision,
+        authRevision: next.authRevision,
+      });
+      for (const socket of sockets) {
+        socket.send(payload);
+      }
+    },
     dropConnections() {
       for (const socket of sockets) {
         socket.terminate();
       }
     },
-    async stop() {
-      for (const socket of sockets) {
-        socket.terminate();
-      }
-      await new Promise<void>((resolve) => events.close(() => resolve()));
-      await new Promise<void>((resolve, reject) => {
-        server.close((error) => (error ? reject(error) : resolve()));
-        server.closeAllConnections();
-      });
+    stop() {
+      stopping ??= (async () => {
+        for (const socket of sockets) {
+          socket.terminate();
+        }
+        await new Promise<void>((resolve) => events.close(() => resolve()));
+        await new Promise<void>((resolve, reject) => {
+          server.close((error) => (error ? reject(error) : resolve()));
+          server.closeAllConnections();
+        });
+      })();
+      return stopping;
     },
   };
   services.push(service);

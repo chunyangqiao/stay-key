@@ -1,14 +1,17 @@
 import {
   normalizePairingCode,
   parsePairingError,
+  parseSyncEnvelope,
   parseSyncEvent,
   syncPairingResultSchema,
 } from "@stay-key/protocol";
 
 import { readJson } from "./response";
-import { DEFAULT_DESKTOP_SERVICE_URL, eventsUrl, pairingUrl } from "./service-url";
+import { DEFAULT_DESKTOP_SERVICE_URL, envelopeUrl, eventsUrl, pairingUrl } from "./service-url";
 
 import type { DesktopCredential } from "./desktop-credential";
+import type { DesktopSyncCache } from "./desktop-sync-cache";
+import type { SyncEnvelope } from "@stay-key/protocol";
 import type { PairDesktopResult } from "@stay-key/ui/client";
 
 const MAX_RECONNECT_DELAY_MS = 30_000;
@@ -26,15 +29,21 @@ export type DesktopConnectionState = {
   status: DesktopConnectionStatus;
   syncRevision?: number;
   authRevision?: number;
+  cachedAt?: number;
 };
 
 export type DesktopConnectionPorts = {
   readCredential(): Promise<DesktopCredential | undefined>;
   writeCredential(credential: DesktopCredential): Promise<void>;
+  readCache?(): Promise<DesktopSyncCache | undefined>;
+  writeCache?(cache: DesktopSyncCache): Promise<void>;
+  removeCache?(): Promise<void>;
+  onEnvelope?(envelope: SyncEnvelope): Promise<void>;
   serviceUrl?: string;
   fetch?: typeof fetch;
   createSocket?: (url: string) => DesktopSocket;
   reconnectDelayMs?: (attempt: number) => number;
+  now?: () => number;
 };
 
 export type DesktopConnection = {
@@ -53,6 +62,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
   const reconnectDelay =
     ports.reconnectDelayMs ??
     ((attempt: number) => Math.min(MAX_RECONNECT_DELAY_MS, 1_000 * 2 ** Math.max(0, attempt - 1)));
+  const now = ports.now ?? Date.now;
 
   const listeners = new Set<() => void>();
   let status: DesktopConnectionStatus = "unpaired";
@@ -64,6 +74,8 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
   let initializing: Promise<void> | undefined;
   let syncRevision: number | undefined;
   let authRevision: number | undefined;
+  let cached: DesktopSyncCache | undefined;
+  let fetchQueue = Promise.resolve();
 
   function notify(): void {
     for (const listener of listeners) {
@@ -84,6 +96,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       status,
       ...(syncRevision === undefined ? {} : { syncRevision }),
       ...(authRevision === undefined ? {} : { authRevision }),
+      ...(cached === undefined ? {} : { cachedAt: cached.cachedAt }),
     };
   }
 
@@ -147,6 +160,9 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       } else {
         setStatus("connected");
       }
+      if (cached === undefined || parsed.syncRevision > cached.envelope.syncRevision) {
+        void fetchEnvelope();
+      }
     };
     next.onclose = () => {
       if (socket !== next) {
@@ -172,7 +188,51 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
     setStatus("connecting");
   }
 
+  function fetchEnvelope(): Promise<void> {
+    const next = fetchQueue.then(async () => {
+      if (stopped || credential === undefined) {
+        return;
+      }
+      let response: Response;
+      try {
+        response = await request(envelopeUrl(serviceUrl), {
+          headers: { authorization: `Bearer ${credential.token}` },
+        });
+      } catch {
+        return;
+      }
+      if (response.status !== 200) {
+        return;
+      }
+      const parsed = parseSyncEnvelope(await readJson(response));
+      if (!parsed.ok || stopped) {
+        return;
+      }
+      const cache: DesktopSyncCache = { envelope: parsed.envelope, cachedAt: now() };
+      cached = cache;
+      syncRevision = parsed.envelope.syncRevision;
+      authRevision = parsed.envelope.authRevision;
+      await ports.writeCache?.(cache);
+      await ports.onEnvelope?.(parsed.envelope);
+      notify();
+    });
+    fetchQueue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
   async function load(): Promise<void> {
+    try {
+      cached = await ports.readCache?.();
+    } catch {
+      cached = undefined;
+    }
+    if (cached !== undefined) {
+      syncRevision = cached.envelope.syncRevision;
+      authRevision = cached.envelope.authRevision;
+    }
     try {
       credential = await ports.readCredential();
     } catch {
@@ -217,6 +277,8 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       credential = granted.data;
       syncRevision = undefined;
       authRevision = undefined;
+      cached = undefined;
+      await ports.removeCache?.();
       reconnectAttempts = 0;
       disconnectSocket();
       connect();
@@ -238,6 +300,10 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       if (reconnectTimer !== undefined) {
         clearTimeout(reconnectTimer);
         reconnectTimer = undefined;
+      }
+      if (socket !== undefined && status === "connected") {
+        await fetchEnvelope();
+        return;
       }
       connect();
     },

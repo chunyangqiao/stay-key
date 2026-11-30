@@ -44,12 +44,14 @@ export function SettingsOptionList<T extends string | number>({
   onChange,
   name,
   className,
+  disabled,
 }: {
   options: readonly { value: T; label: string }[];
   value: T;
   onChange: (next: T) => void;
   name: string;
   className?: string;
+  disabled?: boolean;
 }) {
   return (
     <div
@@ -65,12 +67,14 @@ export function SettingsOptionList<T extends string | number>({
             type="button"
             role="radio"
             aria-checked={selected}
+            disabled={disabled}
             onClick={() => onChange(option.value)}
             className={cn(
               "flex h-10 w-full items-center gap-3 px-3 text-left transition-colors",
               index > 0 && "border-t border-border",
               selected ? "bg-secondary/70" : "hover:bg-foreground/[0.03]",
               "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+              disabled && "cursor-not-allowed opacity-50",
             )}
           >
             <span

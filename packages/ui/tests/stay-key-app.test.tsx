@@ -77,6 +77,7 @@ function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
       return { ok: true };
     }),
     resolveMigration: vi.fn(async () => true),
+    refreshSync: vi.fn(async () => undefined),
     refreshMigration: vi.fn(async () => undefined),
     retryMigration: vi.fn(async () => undefined),
     isAuthorized: vi.fn(async (sessionId) => state.unlocked && state.sessionId === sessionId),
@@ -321,4 +322,122 @@ it("lets Desktop choose the authoritative source for a pending migration", async
 
   fireEvent.click(screen.getByRole("button", { name: "保留 Desktop 保险库" }));
   await waitFor(() => expect(client.resolveMigration).toHaveBeenCalledWith("keep-desktop"));
+});
+
+it("shows a persistent read-only banner with cache time and refresh while Desktop is offline", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    entries: [
+      {
+        id: "entry-1",
+        host: "example.com",
+        username: "alice",
+        password: "secret",
+        tags: [],
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+    sync: { status: "disconnected", readOnly: true, cachedAt: 1_700_000_000_000 },
+  });
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByText(/只读/)).toBeTruthy();
+  expect(screen.getByText(/最近缓存/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "保存密码" }).hasAttribute("disabled")).toBe(true);
+
+  fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+  await waitFor(() => expect(client.refreshSync).toHaveBeenCalledTimes(1));
+});
+
+it("keeps the connection banner visible while the vault is locked", async () => {
+  const client = fakeClient({
+    unlocked: false,
+    sync: { status: "disconnected", readOnly: true, cachedAt: 1_700_000_000_000 },
+  });
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByRole("heading", { name: "保险库已锁定" })).toBeTruthy();
+  expect(screen.getByText(/只读/)).toBeTruthy();
+});
+
+it("does not show a read-only banner while connected", async () => {
+  const client = fakeClient({ unlocked: true, sync: { status: "connected", readOnly: false } });
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByRole("button", { name: "保存密码" })).toBeTruthy();
+  expect(screen.queryByText(/只读/)).toBeNull();
+  expect(screen.getByRole("button", { name: "保存密码" }).hasAttribute("disabled")).toBe(false);
+});
+
+it("keeps showing the connection state and cache time while connected", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    sync: { status: "connected", readOnly: false, cachedAt: 1_700_000_000_000 },
+  });
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByText(/已连接 Desktop/)).toBeTruthy();
+  expect(screen.getByText(/最近缓存/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "刷新" })).toBeNull();
+});
+
+it("disables entry editing and data import while read-only", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    entries: [
+      {
+        id: "entry-1",
+        host: "example.com",
+        username: "alice",
+        password: "secret",
+        tags: [],
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+    sync: { status: "disconnected", readOnly: true, cachedAt: 1_700_000_000_000 },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /example\.com/ }));
+  expect(screen.getByRole("button", { name: "编辑" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "复制密码" }).hasAttribute("disabled")).toBe(false);
+
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
+  expect((await screen.findByRole("button", { name: "导入条目" })).hasAttribute("disabled")).toBe(
+    true,
+  );
+  expect(screen.getByRole("button", { name: "导出条目" }).hasAttribute("disabled")).toBe(false);
+  expect(screen.getByRole("switch", { name: "列表掩码" }).getAttribute("aria-disabled")).toBe(
+    "true",
+  );
+});
+
+it("disables idle-lock options while read-only", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    sync: { status: "disconnected", readOnly: true, cachedAt: 1_700_000_000_000 },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+  fireEvent.click(await screen.findByRole("button", { name: /空闲自动锁定/ }));
+  const options = await screen.findAllByRole("radio", { name: /分钟/ });
+  expect(options[0].hasAttribute("disabled")).toBe(true);
+});
+
+it("disables recovery question changes while read-only", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    sync: { status: "disconnected", readOnly: true, cachedAt: 1_700_000_000_000 },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+  fireEvent.click(await screen.findByRole("button", { name: /安全提示问题/ }));
+  fireEvent.change(await screen.findByLabelText("新提示问题"), {
+    target: { value: "New question" },
+  });
+  fireEvent.change(screen.getByLabelText("新答案"), { target: { value: "long-enough-answer" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /我已了解风险/ }));
+  expect(screen.getByRole("button", { name: "保存" }).hasAttribute("disabled")).toBe(true);
 });

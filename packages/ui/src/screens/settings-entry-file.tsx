@@ -4,6 +4,7 @@ import { toast } from "sonner";
 
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { SectionLabel } from "../components/screen";
+import { useReadOnly } from "../hooks/use-read-only";
 import { useStayKeyClient, useStayKeyState } from "../state";
 import { SettingsActionRow, SettingsGroup } from "./settings-shell";
 
@@ -42,6 +43,7 @@ function importNoNewMessage(skipped: number): string {
 export function SettingsEntryFileSection() {
   const client = useStayKeyClient();
   const { unlocked } = useStayKeyState();
+  const readOnly = useReadOnly();
   const [dialog, setDialog] = React.useState<DialogState | undefined>();
   const [busy, setBusy] = React.useState(false);
   const busyRef = React.useRef(false);
@@ -153,7 +155,7 @@ export function SettingsEntryFileSection() {
         />
         <SettingsActionRow
           label="导入条目"
-          disabled={busy}
+          disabled={busy || readOnly}
           onClick={() => {
             void startImport();
           }}

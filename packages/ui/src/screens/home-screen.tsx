@@ -43,6 +43,7 @@ import { Label } from "../components/ui/label";
 import { searchEntries } from "../entries/entries";
 import { filterEntriesForHost, hostsMatch } from "../entries/host-match";
 import { maskAccount } from "../entries/mask";
+import { useReadOnly } from "../hooks/use-read-only";
 import { panelPaths } from "../paths";
 import { useStayKeyClient, useStayKeyState } from "../state";
 import { cn } from "../utils";
@@ -104,6 +105,7 @@ export function HomeScreen() {
   const navigate = useNavigate();
   const client = useStayKeyClient();
   const { entries, activeHost, settings } = useStayKeyState();
+  const readOnly = useReadOnly();
 
   const [query, setQuery] = React.useState("");
   const [editor, setEditor] = React.useState<EditorMode>({ kind: "closed" });
@@ -599,7 +601,8 @@ export function HomeScreen() {
                             </span>
                             <button
                               type="button"
-                              className="text-primary hover:underline"
+                              className="text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:no-underline"
+                              disabled={readOnly}
                               onClick={() => openEdit(entry)}
                             >
                               编辑
@@ -617,7 +620,13 @@ export function HomeScreen() {
       </ScreenBody>
 
       <ScreenFooter className="justify-center border-t border-border px-4 py-3">
-        <Button type="button" size="lg" className="w-full" onClick={() => openCreate()}>
+        <Button
+          type="button"
+          size="lg"
+          className="w-full"
+          disabled={readOnly}
+          onClick={() => openCreate()}
+        >
           <Plus />
           保存密码
         </Button>

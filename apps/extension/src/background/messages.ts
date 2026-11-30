@@ -65,6 +65,7 @@ const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("update-recovery"), question: z.string(), answer: z.string() }),
   z.object({ type: z.literal("is-authorized"), sessionId: z.string() }),
   z.object({ type: z.literal("pair-desktop"), code: z.string() }),
+  z.object({ type: z.literal("refresh-sync") }),
   z.object({ type: z.literal("refresh-migration") }),
   z.object({ type: z.literal("retry-migration") }),
   z.object({ type: z.literal("copy-text"), value: z.string() }),
@@ -129,6 +130,22 @@ function syncStatus(): SyncStatus {
   return status;
 }
 
+function syncState(): StayKeyState["sync"] {
+  const status = syncStatus();
+  const { cachedAt } = activeConnection.getState();
+  return {
+    status,
+    readOnly: status === "connecting" || status === "disconnected",
+    ...(cachedAt === undefined ? {} : { cachedAt }),
+  };
+}
+
+function ensureWritable(): void {
+  if (syncState().readOnly) {
+    throw new Error("Desktop 不可用，扩展处于只读状态。请恢复连接后再修改。");
+  }
+}
+
 function snapshot(): StayKeyState {
   const state = chromeVaultSession.getState();
   return {
@@ -149,7 +166,7 @@ function snapshot(): StayKeyState {
     recoveryQuestion: state.vault?.recoveryQuestion,
     pinCooldownUntil: state.vault?.masterCooldownUntil,
     recoveryCooldownUntil: state.vault?.recoveryCooldownUntil,
-    sync: { status: syncStatus() },
+    sync: syncState(),
     migration: activeMigration.getState(),
     appInfo: appInfo(),
   };
@@ -208,6 +225,7 @@ const revisionedRequests = new Set<ClientRequest["type"]>([
   "update-recovery",
   "get-active-host",
   "pair-desktop",
+  "refresh-sync",
   "refresh-migration",
   "retry-migration",
 ]);
@@ -258,6 +276,7 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
     case "check-idle-lock":
       return checkVaultIdleLockNow(false);
     case "save-entries": {
+      ensureWritable();
       const state = chromeVaultSession.getState();
       if (!state.unlocked || state.sessionId !== request.sessionId) {
         return false;
@@ -266,10 +285,13 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
       return saveSessionPayload({ entries: request.entries }, stamp, { cancelOnLock: true });
     }
     case "update-settings":
+      ensureWritable();
       return updateSessionSettings(request.partial);
     case "reset-pin":
+      ensureWritable();
       return resetSessionPin(request.pin);
     case "update-recovery":
+      ensureWritable();
       return updateSessionRecoveryCredentials(request.question, request.answer);
     case "is-authorized": {
       const state = chromeVaultSession.getState();
@@ -282,6 +304,9 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
       }
       return paired;
     }
+    case "refresh-sync":
+      await activeConnection.ensureConnected();
+      return undefined;
     case "refresh-migration":
       await activeMigration.refresh();
       return undefined;

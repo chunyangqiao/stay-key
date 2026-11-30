@@ -15,6 +15,7 @@ import {
   migrationUrl,
   DEFAULT_DESKTOP_SERVICE_URL,
 } from "./service-url";
+import { vaultFingerprint } from "./vault-fingerprint";
 
 import type { DesktopCredential } from "./desktop-credential";
 import type { PersistedVault } from "@stay-key/core";
@@ -151,7 +152,7 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
       await setRecord({
         status: "pending",
         migrationId: submission.data.migrationId,
-        fingerprint: fingerprint(vault),
+        fingerprint: vaultFingerprint(vault),
       });
       setState({ status: "pending", migrationId: submission.data.migrationId });
       return;
@@ -171,7 +172,7 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
       if (current === undefined) {
         return false;
       }
-      if (record?.status !== "pending" || fingerprint(current) !== record.fingerprint) {
+      if (record?.status !== "pending" || vaultFingerprint(current) !== record.fingerprint) {
         await submit();
         return true;
       }
@@ -315,16 +316,6 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
 
 function pendingState(migrationId: string): MigrationState {
   return { status: "pending", migrationId };
-}
-
-function fingerprint(vault: PersistedVault): string {
-  return JSON.stringify(vault, (_key, value: unknown) =>
-    typeof value === "object" && value !== null && !Array.isArray(value)
-      ? Object.fromEntries(
-          Object.entries(value).sort(([left], [right]) => left.localeCompare(right)),
-        )
-      : value,
-  );
 }
 
 function submissionFailure(status: number): MigrationFailureReason {

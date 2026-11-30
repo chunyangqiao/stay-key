@@ -7,6 +7,7 @@ import { AppHeader } from "../components/app-header";
 import { Screen, ScreenBody, ScreenFooter, SectionLabel } from "../components/screen";
 import { Button } from "../components/ui/button";
 import { Switch } from "../components/ui/switch";
+import { useReadOnly } from "../hooks/use-read-only";
 import { panelPaths } from "../paths";
 import { idleLockOptionsMs } from "../settings-options";
 import { useStayKeyClient, useStayKeyState } from "../state";
@@ -32,6 +33,7 @@ export function SettingsHubScreen() {
   const navigate = useNavigate();
   const client = useStayKeyClient();
   const { settings, appInfo, pairing, migration } = useStayKeyState();
+  const readOnly = useReadOnly();
   const VERSION = appInfo.version;
   const { resolvedTheme, setTheme } = useTheme();
 
@@ -108,6 +110,7 @@ export function SettingsHubScreen() {
             <span className="text-sm font-medium text-foreground">列表掩码</span>
             <Switch
               checked={listMaskEnabled}
+              disabled={readOnly}
               onCheckedChange={(checked) =>
                 void patchSettings({ listMaskEnabled: checked === true })
               }
@@ -118,6 +121,7 @@ export function SettingsHubScreen() {
             <span className="text-sm font-medium text-foreground">当前站点块</span>
             <Switch
               checked={currentSiteSegmentEnabled}
+              disabled={readOnly}
               onCheckedChange={(checked) =>
                 void patchSettings({ currentSiteSegmentEnabled: checked === true })
               }

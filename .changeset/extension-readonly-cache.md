@@ -1,0 +1,5 @@
+---
+"stay-key": patch
+---
+
+Give the Extension an encrypted read-only cache of Desktop's `SyncEnvelope`. After pairing or migration the background fetches the envelope over the authenticated local service and stores it with a cache timestamp; the cache holds only the encrypted vault, never the PIN, recovery answer, DEK, or plaintext. An already-unlocked session keeps reading entries while Desktop is offline, and a locked session still requires the PIN. Add, edit, delete, import, and PIN/recovery changes are disabled offline with an explicit read-only reason, while a persistent banner shows the connection state, read-only status, and last cache time and can refresh once the service recovers. Applying a fetched envelope never overwrites a legacy vault that is still awaiting migration, never force-locks an unlocked session, and is not re-migrated after a worker restart; re-pairing clears the previous Desktop's persisted cache.
