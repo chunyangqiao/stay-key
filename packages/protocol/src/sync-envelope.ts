@@ -1,4 +1,9 @@
-import { persistedVaultSchema } from "@stay-key/core";
+import {
+  cipherBlobSchema,
+  PERSISTED_VAULT_VERSION,
+  persistedVaultSchema,
+  vaultSettingsSchema,
+} from "@stay-key/core";
 import { z } from "zod";
 
 import { authRevisionSchema, syncRevisionSchema } from "./sync-revision";
@@ -8,16 +13,26 @@ import type {
   InvalidEnvelopeError,
   ProtocolIncompatibleError,
   SyncEnvelopeIssue,
+  VaultVersionIncompatibleError,
 } from "./sync-error";
 
 export const SYNC_PROTOCOL_VERSION = 1;
+
+const syncVaultSchema = persistedVaultSchema
+  .extend({
+    wrappedDekByMaster: cipherBlobSchema.strict(),
+    wrappedDekByRecovery: cipherBlobSchema.strict(),
+    payload: cipherBlobSchema.strict(),
+    settings: vaultSettingsSchema.strict(),
+  })
+  .strict();
 
 export const syncEnvelopeSchema = z
   .object({
     protocolVersion: z.literal(SYNC_PROTOCOL_VERSION),
     syncRevision: syncRevisionSchema,
     authRevision: authRevisionSchema,
-    vault: persistedVaultSchema,
+    vault: syncVaultSchema,
   })
   .strict();
 
@@ -29,7 +44,10 @@ export type SyncEnvelope = {
   vault: PersistedVault;
 };
 
-export type SyncEnvelopeParseError = InvalidEnvelopeError | ProtocolIncompatibleError;
+export type SyncEnvelopeParseError =
+  | InvalidEnvelopeError
+  | ProtocolIncompatibleError
+  | VaultVersionIncompatibleError;
 
 export type SyncEnvelopeParseResult =
   | { ok: true; envelope: SyncEnvelope }
@@ -56,6 +74,18 @@ export function parseSyncEnvelope(value: unknown): SyncEnvelopeParseResult {
         code: "protocol-incompatible",
         supportedProtocolVersion: SYNC_PROTOCOL_VERSION,
         receivedProtocolVersion: protocolVersion,
+      },
+    };
+  }
+
+  const vaultVersion = readVaultVersion(value.vault);
+  if (vaultVersion !== undefined && vaultVersion !== PERSISTED_VAULT_VERSION) {
+    return {
+      ok: false,
+      error: {
+        code: "vault-version-incompatible",
+        supportedVaultVersion: PERSISTED_VAULT_VERSION,
+        receivedVaultVersion: vaultVersion,
       },
     };
   }
@@ -111,4 +141,15 @@ function readPath(value: unknown, path: PropertyKey[]): unknown {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readVaultVersion(value: unknown): number | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const version = value.version;
+  if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 1) {
+    return undefined;
+  }
+  return version;
 }

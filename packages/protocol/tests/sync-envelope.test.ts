@@ -115,12 +115,59 @@ describe("parseSyncEnvelope", () => {
     });
   });
 
-  it("rejects an unsupported vault format version", () => {
+  it("rejects an unsupported vault format version as incompatible", () => {
     expect(parseSyncEnvelope({ ...envelope, vault: { ...vault, version: 2 } })).toEqual({
+      ok: false,
+      error: {
+        code: "vault-version-incompatible",
+        supportedVaultVersion: 1,
+        receivedVaultVersion: 2,
+      },
+    });
+  });
+
+  it("rejects a malformed vault format version", () => {
+    expect(parseSyncEnvelope({ ...envelope, vault: { ...vault, version: "1" } })).toEqual({
       ok: false,
       error: {
         code: "invalid-envelope",
         issues: [{ path: "vault.version", kind: "malformed" }],
+      },
+    });
+  });
+
+  it("rejects unknown fields inside the vault", () => {
+    expect(parseSyncEnvelope({ ...envelope, vault: { ...vault, pendingMerge: true } })).toEqual({
+      ok: false,
+      error: {
+        code: "invalid-envelope",
+        issues: [{ path: "vault.pendingMerge", kind: "unknown-field" }],
+      },
+    });
+
+    expect(
+      parseSyncEnvelope({
+        ...envelope,
+        vault: { ...vault, settings: { ...vault.settings, theme: "dark" } },
+      }),
+    ).toEqual({
+      ok: false,
+      error: {
+        code: "invalid-envelope",
+        issues: [{ path: "vault.settings.theme", kind: "unknown-field" }],
+      },
+    });
+
+    expect(
+      parseSyncEnvelope({
+        ...envelope,
+        vault: { ...vault, payload: { ...vault.payload, extra: "ciphertext" } },
+      }),
+    ).toEqual({
+      ok: false,
+      error: {
+        code: "invalid-envelope",
+        issues: [{ path: "vault.payload.extra", kind: "unknown-field" }],
       },
     });
   });

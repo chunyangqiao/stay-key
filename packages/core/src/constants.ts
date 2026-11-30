@@ -1,6 +1,8 @@
 export const PIN_LENGTH = 6;
 const pinPattern = /^\d{6}$/;
 
+export const PERSISTED_VAULT_VERSION = 1;
+
 export const RECOVERY_ANSWER_MIN_LENGTH = 8;
 
 export const MAX_FAILED_ATTEMPTS = 5;

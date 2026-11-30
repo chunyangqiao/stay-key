@@ -16,6 +16,11 @@ describe("parseSyncError", () => {
       receivedProtocolVersion: 2,
     },
     {
+      code: "vault-version-incompatible",
+      supportedVaultVersion: 1,
+      receivedVaultVersion: 2,
+    },
+    {
       code: "sync-conflict",
       expectedSyncRevision: 2,
       currentSyncRevision: 3,
