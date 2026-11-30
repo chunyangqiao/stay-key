@@ -137,6 +137,22 @@ service URL, clock, id generator, or feature flag — at least one test must run
 through that default. Tests that always supply the value leave the production
 path unverified.
 
+Extension sync singletons (`chromeDesktopConnection`, `chromeDesktopMigration`)
+bind `DEFAULT_DESKTOP_SERVICE_URL`. A test that talks to a harness on an
+ephemeral port must inject that URL through `createChromeDesktopConnection(url)`
+and `createChromeDesktopMigration(url)`; the singletons otherwise reach the
+default port and fail as `unavailable` without submitting anything.
+
+The `ui` package tests run without jest-dom. Assert DOM state through attributes
+(`hasAttribute("disabled")`, `getAttribute("aria-disabled")`), not matcher
+extensions. Base UI renders a switch as a `span[role="switch"]` carrying
+`aria-disabled`, not a native `disabled` attribute.
+
+When asserting that serialized encrypted material lacks a secret substring,
+choose numeric fixtures (timestamps, ids) that cannot collide with that
+substring: a `cachedAt` of `123456` serializes into the PIN `"123456"` and fails
+the assertion by coincidence.
+
 ## General
 
 Use a helper that already exists before adding a second implementation.
