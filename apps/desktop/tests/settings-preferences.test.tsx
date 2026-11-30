@@ -9,20 +9,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { StayKeyApp } from "@stay-key/ui";
 import { createClientHost } from "@/main/client-host";
-import { createPreferencesStorage } from "@/main/preferences-storage";
-import { createMemorySessionStorage } from "@/main/session-storage";
-import { createFileVaultStorage } from "@/main/vault-storage";
 import { createLastPagePreference } from "@/renderer/last-page";
 import { createDesktopStayKeyClient } from "@/renderer/stay-key-client";
+import { hostPorts, loopbackBridge, onboarding } from "./helpers";
 
 import type { ClientHost } from "@/main/client-host";
-import type { StayKeyBridge } from "@/shared/client-messages";
-
-const onboarding = {
-  pin: "123456",
-  recoveryQuestion: "第一只宠物的名字",
-  recoveryAnswer: "Mochi the cat",
-};
 
 let userDataDir: string;
 let vaultFile: string;
@@ -42,41 +33,11 @@ afterEach(async () => {
   await rm(userDataDir, { recursive: true, force: true });
 });
 
-function loopbackBridge(host: ClientHost): StayKeyBridge {
-  const listeners = new Set<(payload: unknown) => void>();
-  host.subscribe((event) => {
-    for (const listener of listeners) {
-      listener(event);
-    }
-  });
-  return {
-    request: (request) => host.handle(request),
-    onState(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
-}
-
-function hostPorts() {
-  return {
-    getAppInfo: () => ({
-      version: "0.2.0",
-      brandIconUrl: "/icon128.png",
-      smallIconUrl: "/icon48.png",
-    }),
-    openExternalUrl: async () => undefined,
-    copySecret: async () => undefined,
-    vaultStorage: createFileVaultStorage(vaultFile),
-    sessionStorage: createMemorySessionStorage(),
-    preferences: createPreferencesStorage(preferencesFile),
-  };
-}
-
 async function mountApp(host: ClientHost) {
   const bridge = loopbackBridge(host);
   const client = createDesktopStayKeyClient(bridge);
   const lastPage = createLastPagePreference(bridge);
+  // load() must resolve before render: hydrate publishes the unlocked state during mount.
   await lastPage.load();
   lastPage.restoreOnUnlock(client);
   render(<StayKeyApp client={client} onAppPathChange={lastPage.onAppPathChange} />);
@@ -84,7 +45,7 @@ async function mountApp(host: ClientHost) {
 }
 
 async function unlockedApp() {
-  const host = createClientHost(hostPorts());
+  const host = createClientHost(hostPorts(userDataDir));
   await host.handle({ type: "hydrate" });
   const created = await host.handle({ type: "create-vault", input: onboarding });
   if (!created.ok) {
@@ -109,7 +70,7 @@ it("列表掩码开关只改本地偏好，保险库安全设置不受影响", a
     listMaskEnabled: false,
   });
 
-  const restarted = createClientHost(hostPorts());
+  const restarted = createClientHost(hostPorts(userDataDir));
   await restarted.handle({ type: "hydrate" });
   expect(await restarted.handle({ type: "unlock-pin", pin: onboarding.pin })).toMatchObject({
     ok: true,
@@ -146,7 +107,7 @@ it("上次页面保存在本地，锁定后解锁与重启解锁都恢复到该�
   expect(await screen.findByRole("heading", { name: "设置" })).toBeTruthy();
 
   cleanup();
-  const restarted = createClientHost(hostPorts());
+  const restarted = createClientHost(hostPorts(userDataDir));
   await restarted.handle({ type: "hydrate" });
   expect(await restarted.handle({ type: "unlock-pin", pin: onboarding.pin })).toMatchObject({
     ok: true,

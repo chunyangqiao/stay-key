@@ -9,19 +9,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { StayKeyApp } from "@stay-key/ui";
 import { createClientHost } from "@/main/client-host";
-import { createPreferencesStorage } from "@/main/preferences-storage";
-import { createMemorySessionStorage } from "@/main/session-storage";
-import { createFileVaultStorage } from "@/main/vault-storage";
 import { createDesktopStayKeyClient } from "@/renderer/stay-key-client";
-
-import type { ClientHost } from "@/main/client-host";
-import type { StayKeyBridge } from "@/shared/client-messages";
-
-const onboarding = {
-  pin: "123456",
-  recoveryQuestion: "第一只宠物的名字",
-  recoveryAnswer: "Mochi the cat",
-};
+import { hostPorts, loopbackBridge, onboarding } from "./helpers";
 
 let userDataDir: string;
 
@@ -37,39 +26,15 @@ afterEach(async () => {
   await rm(userDataDir, { recursive: true, force: true });
 });
 
-// Models the IPC boundary: requests reach the host and state events reach the renderer, as preload relays them.
-function loopbackBridge(host: ClientHost): StayKeyBridge {
-  const listeners = new Set<(payload: unknown) => void>();
-  host.subscribe((event) => {
-    for (const listener of listeners) {
-      listener(event);
-    }
-  });
-  return {
-    request: (request) => host.handle(request),
-    onState(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
-}
-
 async function unlockedApp() {
   const copied: { value: string; clearAfterMs: number }[] = [];
-  const host = createClientHost({
-    getAppInfo: () => ({
-      version: "0.2.0",
-      brandIconUrl: "/icon128.png",
-      smallIconUrl: "/icon48.png",
+  const host = createClientHost(
+    hostPorts(userDataDir, {
+      copySecret: async (value, clearAfterMs) => {
+        copied.push({ value, clearAfterMs });
+      },
     }),
-    openExternalUrl: async () => undefined,
-    copySecret: async (value, clearAfterMs) => {
-      copied.push({ value, clearAfterMs });
-    },
-    vaultStorage: createFileVaultStorage(path.join(userDataDir, "vault.json")),
-    sessionStorage: createMemorySessionStorage(),
-    preferences: createPreferencesStorage(path.join(userDataDir, "preferences.json")),
-  });
+  );
   // create-vault alone leaves hydrated false; the app hydrates before any vault operation.
   await host.handle({ type: "hydrate" });
   const created = await host.handle({ type: "create-vault", input: onboarding });
