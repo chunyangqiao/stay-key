@@ -59,6 +59,8 @@ function fakePorts(now?: () => number, file = vaultFile) {
       copySecret: async (value: string, clearAfterMs: number) => {
         copied.push({ value, clearAfterMs });
       },
+      selectEntryFileToOpen: async () => undefined,
+      selectEntryFileToSave: async () => undefined,
       vaultStorage: createFileVaultStorage(file),
       sessionStorage: createMemorySessionStorage(),
       preferences: createPreferencesStorage(preferencesFile),

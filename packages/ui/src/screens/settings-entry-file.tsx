@@ -2,13 +2,7 @@ import * as React from "react";
 
 import { toast } from "sonner";
 
-import {
-  parseEntryFile,
-  planImport,
-  serializeEntryFile,
-  type EntryFileIssue,
-  type ImportPlan,
-} from "@stay-key/core";
+import { parseEntryFile, planImport, type EntryFileIssue, type ImportPlan } from "@stay-key/core";
 import { useStayKeyClient, useStayKeyState } from "../state";
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { SectionLabel } from "../components/screen";
@@ -48,7 +42,7 @@ function importNoNewMessage(skipped: number): string {
 
 export function SettingsEntryFileSection() {
   const client = useStayKeyClient();
-  const { unlocked, entries } = useStayKeyState();
+  const { unlocked } = useStayKeyState();
   const [dialog, setDialog] = React.useState<DialogState | undefined>();
   const [busy, setBusy] = React.useState(false);
   const busyRef = React.useRef(false);
@@ -80,11 +74,9 @@ export function SettingsEntryFileSection() {
         return;
       }
       try {
-        if (!(await client.isAuthorized(sessionId))) {
-          return;
-        }
-        const text = await client.readEntryFile();
-        if (!(await client.isAuthorized(sessionId))) {
+        const text = await client.readEntryFile(sessionId);
+        const snapshot = client.getSnapshot();
+        if (text === undefined || snapshot.sessionId !== sessionId) {
           return;
         }
         const parsed = parseEntryFile(text);
@@ -92,10 +84,7 @@ export function SettingsEntryFileSection() {
           toast.message(entryFileIssueMessages[parsed.issue]);
           return;
         }
-        const plan = planImport(entries, parsed.entries, new Date().toISOString());
-        if (client.getSnapshot().sessionId !== sessionId) {
-          return;
-        }
+        const plan = planImport(snapshot.entries, parsed.entries, new Date().toISOString());
         if (plan.added === 0) {
           toast.message(importNoNewMessage(plan.skipped));
           return;
@@ -103,7 +92,7 @@ export function SettingsEntryFileSection() {
         setDialog({ kind: "import", plan, sessionId });
       } catch (error) {
         if (!isCancelled(error)) {
-          toast.message("保存失败");
+          toast.message("读取条目文件失败");
         }
       }
     });
@@ -115,13 +104,10 @@ export function SettingsEntryFileSection() {
     }
     const { sessionId } = dialog;
     await withBusy(async () => {
-      if (!(await client.isAuthorized(sessionId))) {
-        setDialog(undefined);
-        return;
-      }
-      const contents = serializeEntryFile(entries);
       try {
-        await client.writeEntryFile(contents, () => client.isAuthorized(sessionId));
+        if (await client.isAuthorized(sessionId)) {
+          await client.writeEntryFile(sessionId);
+        }
       } catch (error) {
         if (!isCancelled(error)) {
           toast.message("保存失败");

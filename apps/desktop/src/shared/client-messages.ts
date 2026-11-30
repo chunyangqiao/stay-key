@@ -27,6 +27,8 @@ export type ClientRequest =
   | { type: "reset-pin"; pin: string }
   | { type: "update-recovery"; question: string; answer: string }
   | { type: "is-authorized"; sessionId: string }
+  | { type: "read-entry-file"; sessionId: string }
+  | { type: "write-entry-file"; sessionId: string }
   | { type: "copy-text"; value: string }
   | { type: "get-active-host" }
   | { type: "get-app-info" }

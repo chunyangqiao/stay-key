@@ -13,8 +13,6 @@ import {
 
 import type { ClientRequest, ClientResult, StayKeyBridge } from "@/shared/client-messages";
 
-const ENTRY_FILE_UNAVAILABLE = "Desktop 条目文件读写尚未接入。";
-
 export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient {
   let state: StayKeyState = createInitialState({
     version: "",
@@ -127,11 +125,11 @@ export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient
       const host = await send<string>({ type: "get-active-host" });
       return typeof host === "string" ? host : undefined;
     },
-    async readEntryFile() {
-      throw new Error(ENTRY_FILE_UNAVAILABLE);
+    async readEntryFile(sessionId) {
+      return send<string>({ type: "read-entry-file", sessionId }, false);
     },
-    async writeEntryFile() {
-      throw new Error(ENTRY_FILE_UNAVAILABLE);
+    async writeEntryFile(sessionId) {
+      return (await send<boolean>({ type: "write-entry-file", sessionId }, false)) === true;
     },
     async getAppInfo() {
       const info = await send({ type: "get-app-info" }, false);
