@@ -14,7 +14,7 @@ import { hostPorts, loopbackBridge, onboarding } from "./helpers";
 
 import type { ClientHostPorts } from "@/main/client-host";
 
-let userDataDir: string;
+let tempDir: string;
 
 beforeEach(async () => {
   // jsdom's crypto lacks subtle; the real host needs Node's webcrypto.
@@ -26,19 +26,19 @@ beforeEach(async () => {
     addEventListener: () => undefined,
     removeEventListener: () => undefined,
   }));
-  userDataDir = await mkdtemp(path.join(tmpdir(), "stay-key-workflow-"));
+  tempDir = await mkdtemp(path.join(tmpdir(), "stay-key-workflow-"));
 });
 
 afterEach(async () => {
   cleanup();
   vi.unstubAllGlobals();
-  await rm(userDataDir, { recursive: true, force: true });
+  await rm(tempDir, { recursive: true, force: true });
 });
 
 async function unlockedApp(ports: Partial<ClientHostPorts> = {}) {
   const copied: { value: string; clearAfterMs: number }[] = [];
   const host = createClientHost(
-    hostPorts(userDataDir, {
+    hostPorts(path.join(tempDir, "profile"), {
       copySecret: async (value, clearAfterMs) => {
         copied.push({ value, clearAfterMs });
       },
@@ -93,7 +93,7 @@ const entry = {
 };
 
 it("确认明文警告后才选择导出位置，文件只包含非空条目的公开格式字段", async () => {
-  const file = path.join(userDataDir, "entries.json");
+  const file = path.join(tempDir, "entries.json");
   const selectEntryFileToSave = vi.fn(async () => file);
   const { host, sessionId } = await unlockedApp({ selectEntryFileToSave });
   await host.handle({
@@ -118,7 +118,7 @@ it("确认明文警告后才选择导出位置，文件只包含非空条目的�
 });
 
 it("拒绝无效的条目文件，并在确认后合并有效文件而不覆盖已有条目", async () => {
-  const file = path.join(userDataDir, "entries.json");
+  const file = path.join(tempDir, "entries.json");
   await writeFile(file, '{"version":2,"entries":[]}');
   const { host, client, sessionId } = await unlockedApp({
     selectEntryFileToOpen: async () => file,

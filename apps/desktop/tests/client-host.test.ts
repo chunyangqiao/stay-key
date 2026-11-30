@@ -61,6 +61,7 @@ function fakePorts(now?: () => number, file = vaultFile) {
       },
       selectEntryFileToOpen: async () => undefined,
       selectEntryFileToSave: async () => undefined,
+      userDataDir,
       vaultStorage: createFileVaultStorage(file),
       sessionStorage: createMemorySessionStorage(),
       preferences: createPreferencesStorage(preferencesFile),

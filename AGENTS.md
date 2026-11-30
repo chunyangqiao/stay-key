@@ -6,6 +6,7 @@
 - Treat code, not documentation, as the source of truth. Unless the user explicitly says otherwise, do not read ordinary Markdown just to understand the implementation.  
 - Before making code changes, read the relevant code and the most recent constraints, and follow the nearest `AGENTS.md` in the directory tree.  
 - Keep changes focused. Do not slip in unrelated refactors along the way.  
+- Review changes against [Coding Conventions](docs/engineering/coding-conventions.md).
   
 ## Checks and builds
 
@@ -13,7 +14,7 @@
 - Before finishing, run `pnpm lint` (warnings fail the check) and `pnpm typecheck`.
 - CI runs those checks and `pnpm test` on every pull request; the pre-commit hook only formats and lints staged files.
 - Run long builds unpiped so their progress stays visible; a pipe such as `| tail` buffers everything until the command exits, which reads as a hang.
-- For GUI-only wiring (window bounds, tray), smoke-test through the `electron` skill; jsdom cannot drive a real `BrowserWindow`.
+- Desktop tests and native smoke checks (file dialogs, windows, tray): see [Desktop testing](docs/engineering/desktop-testing.md).
 
 ## Environment Requirements
 

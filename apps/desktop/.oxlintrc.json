@@ -1,4 +1,8 @@
 {
+  "jsPlugins": [{ "name": "stay-key", "specifier": "./oxlint-plugin.mjs" }],
+  "rules": {
+    "stay-key/no-receiver-bind": "error"
+  },
   "overrides": [
     {
       "files": ["src/renderer/**", "src/shared/**"],
