@@ -1,13 +1,21 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { WebSocketServer } from "ws";
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const extensionPath = path.join(root, "apps/extension/dist");
 const headless = process.argv.includes("--headless");
+
+const PAIRING_CODE = "ABCD2345";
+const CLIENT_TOKEN = "smoke-client-token";
+const PAIRING_PATH = "/v1/pairing";
+const EVENTS_PATH = "/v1/events";
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -42,7 +50,7 @@ async function findChrome() {
 
 function runBuild() {
   const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-  const result = spawnSync(pnpm, ["build"], {
+  const result = spawnSync(pnpm, ["--filter", "@stay-key/extension", "build"], {
     cwd: root,
     stdio: "inherit",
     env: process.env,
@@ -51,8 +59,97 @@ function runBuild() {
     throw result.error;
   }
   if (result.status !== 0) {
-    throw new Error(`pnpm build failed with exit code ${result.status}.`);
+    throw new Error(
+      `pnpm --filter @stay-key/extension build failed with exit code ${result.status}.`,
+    );
   }
+}
+
+async function readSyncServiceAddress() {
+  const source = await readFile(path.join(root, "packages/protocol/src/sync-transport.ts"), "utf8");
+  const host = /SYNC_SERVICE_HOST\s*=\s*"([^"]+)"/.exec(source)?.[1];
+  const port = /SYNC_SERVICE_PORT\s*=\s*(\d+)/.exec(source)?.[1];
+  if (host === undefined || port === undefined) {
+    throw new Error("Could not read the sync service address from the protocol package.");
+  }
+  return { host, port: Number(port) };
+}
+
+async function startFakeDesktop({ host, port }) {
+  const pairings = [];
+  const tokens = [];
+  const server = createServer((request, response) => {
+    if (request.method !== "POST" || request.url !== PAIRING_PATH) {
+      response.writeHead(404, { "content-type": "application/json" });
+      response.end(JSON.stringify({ code: "not-found" }));
+      return;
+    }
+    let body = "";
+    request.on("data", (chunk) => {
+      body += chunk;
+    });
+    request.on("end", () => {
+      let parsed;
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        parsed = undefined;
+      }
+      const code = typeof parsed?.code === "string" ? parsed.code : "";
+      pairings.push(code);
+      if (code === PAIRING_CODE) {
+        response.writeHead(201, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            clientId: "smoke-client",
+            clientName: "Chrome 扩展",
+            token: CLIENT_TOKEN,
+            pairedAt: Date.now(),
+          }),
+        );
+        return;
+      }
+      response.writeHead(401, { "content-type": "application/json" });
+      response.end(JSON.stringify({ code: "pairing-code-invalid" }));
+    });
+  });
+
+  const events = new WebSocketServer({ server, path: EVENTS_PATH });
+  events.on("connection", (socket, request) => {
+    const token = new URL(request.url ?? "/", `http://${host}`).searchParams.get("token") ?? "";
+    tokens.push(token);
+    if (token !== CLIENT_TOKEN) {
+      socket.close();
+      return;
+    }
+    socket.send(JSON.stringify({ type: "ready", syncRevision: 0, authRevision: 0 }));
+  });
+
+  server.listen(port, host);
+  try {
+    await once(server, "listening");
+  } catch (error) {
+    server.close();
+    throw new Error(
+      `The fake Desktop service could not listen on ${host}:${String(port)}. ` +
+        `Quit any running Stay Key Desktop app and retry. ${error.message}`,
+    );
+  }
+
+  return {
+    pairings,
+    tokens,
+    async stop() {
+      for (const client of events.clients) {
+        client.terminate();
+      }
+      await new Promise((resolve) => events.close(resolve));
+      await new Promise((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+        server.closeAllConnections();
+      });
+    },
+  };
 }
 
 async function reservePort() {
@@ -301,23 +398,6 @@ async function clickButton(page, text) {
   }
 }
 
-async function clickRiskCheckbox(page) {
-  const clicked = await evaluate(
-    page,
-    `(() => {
-      const label = [...document.querySelectorAll("label")].find((candidate) =>
-        candidate.textContent.includes("我已了解风险"),
-      );
-      if (!label) return false;
-      label.click();
-      return true;
-    })()`,
-  );
-  if (!clicked) {
-    throw new Error("The onboarding risk checkbox was not found.");
-  }
-}
-
 async function setValue(page, selector, value) {
   await evaluate(
     page,
@@ -333,45 +413,22 @@ async function setValue(page, selector, value) {
   await delay(30);
 }
 
-async function enterPin(page, prefix) {
-  for (let index = 0; index < 6; index++) {
-    await setValue(page, `#${prefix}${index === 0 ? "" : `-${index}`}`, "123456"[index]);
+async function runPairingFlow(page, desktop) {
+  await waitForText(page, "连接 Desktop");
+
+  await setValue(page, "#desktop-pairing-code", "ZZZZ9999");
+  await clickButton(page, "连接 Desktop");
+  await waitForText(page, "配对码不正确");
+
+  await setValue(page, "#desktop-pairing-code", "ABCD-2345");
+  await clickButton(page, "连接 Desktop");
+  await waitForText(page, "已连接 Desktop");
+
+  if (!desktop.pairings.includes(PAIRING_CODE)) {
+    throw new Error(`The fake Desktop did not receive the pairing code ${PAIRING_CODE}.`);
   }
-}
-
-async function runSmokeFlow(page) {
-  await waitForText(page, "开始设置");
-  await clickButton(page, "开始设置");
-  await waitForText(page, "设置 PIN 码");
-  await enterPin(page, "setup-pin");
-  await clickButton(page, "下一步");
-  await waitForText(page, "设置安全提示问题");
-  await setValue(page, "#recovery-question", "First pet");
-  await setValue(page, "#recovery-answer", "Mochi the cat");
-  await clickRiskCheckbox(page);
-  await clickButton(page, "完成设置");
-  await waitForText(page, "保存密码");
-
-  await clickButton(page, "保存密码");
-  await waitForText(page, "保存当前站点账号");
-  await setValue(page, "#entry-host", "example.com");
-  await setValue(page, "#entry-username", "alice");
-  await setValue(page, "#entry-password", "secret");
-  await clickButton(page, "保存");
-  await waitForText(page, "example.com");
-
-  await evaluate(page, "document.querySelector('button[aria-label=\"设置\"]').click()");
-  await waitForText(page, "立即锁定");
-  await clickButton(page, "立即锁定");
-  const lockedBody = await waitForText(page, "保险库已锁定");
-  if (lockedBody.includes("立即锁定")) {
-    throw new Error("Protected settings remained visible after locking.");
-  }
-
-  await enterPin(page, "unlock-pin");
-  const unlockedBody = await waitForText(page, "example.com");
-  if (unlockedBody.includes("立即锁定")) {
-    throw new Error("Settings history was restored after unlocking.");
+  if (!desktop.tokens.includes(CLIENT_TOKEN)) {
+    throw new Error("The Extension did not open the authenticated event stream.");
   }
 }
 
@@ -379,6 +436,7 @@ let browser;
 let page;
 let profileDir;
 let launchedChrome;
+let desktop;
 let receivedSignal;
 
 async function cleanup() {
@@ -404,14 +462,15 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 
 try {
   runBuild();
+  desktop = await startFakeDesktop(await readSyncServiceAddress());
   const launched = await launchChrome();
   launchedChrome = launched;
   profileDir = launched.profileDir;
   browser = await CdpConnection.connect(launched.version.webSocketDebuggerUrl);
   const extensionId = await loadExtension(browser);
   page = await openSidePanel(browser, extensionId, launched.port);
-  await runSmokeFlow(page);
-  console.log("PASS Extension onboarding, entry creation, lock, and unlock flow.");
+  await runPairingFlow(page, desktop);
+  console.log("PASS Extension pairing with a fake Desktop over loopback.");
 } catch (error) {
   console.error(error instanceof Error ? (error.stack ?? error.message) : error);
   if (launchedChrome?.getStderr()) {
@@ -423,6 +482,7 @@ try {
   process.exitCode = 1;
 } finally {
   await cleanup();
+  await desktop?.stop();
   if (receivedSignal) {
     process.exitCode = receivedSignal === "SIGINT" ? 130 : 143;
   }

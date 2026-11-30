@@ -184,6 +184,9 @@ importers:
       oxlint:
         specifier: ^1.89.0
         version: 1.89.0
+      ws:
+        specifier: ^8.23.1
+        version: 8.23.1
 
   apps/desktop:
     dependencies:
