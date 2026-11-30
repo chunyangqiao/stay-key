@@ -22,9 +22,14 @@ const syncStateSchema = z
 
 type SyncState = z.infer<typeof syncStateSchema>;
 
+export type EnvelopeWriteOptions = { local?: boolean };
+
 export type EnvelopeStorage = {
   read: () => Promise<SyncEnvelope | undefined>;
-  write: (envelope: SyncEnvelope) => Promise<void>;
+  write: (envelope: SyncEnvelope, options?: EnvelopeWriteOptions) => Promise<void>;
+  subscribe: (
+    listener: (envelope: SyncEnvelope, options: EnvelopeWriteOptions) => void,
+  ) => () => void;
 };
 
 export function createFileEnvelopeStorage(
@@ -32,6 +37,7 @@ export function createFileEnvelopeStorage(
   statePath: string,
 ): EnvelopeStorage {
   const serialize = createSerialQueue();
+  const listeners = new Set<(envelope: SyncEnvelope, options: EnvelopeWriteOptions) => void>();
 
   async function readState(): Promise<SyncState> {
     let contents: string;
@@ -74,14 +80,22 @@ export function createFileEnvelopeStorage(
         vault,
       });
     },
-    write(envelope) {
+    write(envelope, options) {
       return serialize(async () => {
         await writeState({
           syncRevision: envelope.syncRevision,
           authRevision: envelope.authRevision,
         });
         await vaultStorage.write(envelope.vault);
+        const writeOptions = options ?? {};
+        for (const listener of listeners) {
+          listener(envelope, writeOptions);
+        }
       });
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
   };
 }

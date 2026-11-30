@@ -241,5 +241,29 @@ export function createVaultSession(
       set({ vault });
       return true;
     },
+
+    /** Re-decrypts a remotely committed vault with the in-memory key; a foreign key invalidates the session. */
+    async applyRemoteVault(vault: PersistedVault): Promise<boolean> {
+      const stamp = epoch;
+      return storage.runExclusive(async () => {
+        if (epoch !== stamp || !state.unlocked || !state.dek) {
+          return false;
+        }
+        try {
+          const payload = await loadVaultPayload(state.dek, vault);
+          if (epoch !== stamp) {
+            return false;
+          }
+          set({ vault, payload });
+          return true;
+        } catch {
+          if (epoch === stamp) {
+            invalidate();
+            await storage.clear();
+          }
+          return false;
+        }
+      });
+    },
   };
 }

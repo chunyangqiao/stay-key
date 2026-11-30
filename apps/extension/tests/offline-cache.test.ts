@@ -1,14 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { encryptedEnvelope, startTestService, stopTestServices } from "./desktop-service-harness";
+import { installRuntime, pairedClient } from "./chrome-runtime";
+import {
+  encryptedEnvelope,
+  remoteUpdate,
+  startTestService,
+  stopTestServices,
+} from "./desktop-service-harness";
 
 import type { VaultEntry } from "@stay-key/core";
-
-type MessageListener = (
-  message: unknown,
-  sender: unknown,
-  sendResponse: (response: unknown) => void,
-) => boolean;
 
 const ENTRY: VaultEntry = {
   id: "entry-1",
@@ -19,83 +19,10 @@ const ENTRY: VaultEntry = {
   updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
-function installRuntime() {
-  vi.resetModules();
-  const listeners = new Set<MessageListener>();
-  let local: Record<string, unknown> = {};
-  let session: Record<string, unknown> = {};
-  vi.stubGlobal("navigator", {
-    clipboard: { writeText: vi.fn(async () => undefined), readText: vi.fn(async () => "") },
-    locks: { request: <T>(_name: string, action: () => Promise<T>) => action() },
-  });
-  vi.stubGlobal("chrome", {
-    storage: {
-      local: {
-        get: async () => local,
-        set: async (items: Record<string, unknown>) => {
-          local = { ...local, ...items };
-        },
-        remove: async (key: string) => {
-          delete local[key];
-        },
-      },
-      session: {
-        get: async () => session,
-        set: async (items: Record<string, unknown>) => {
-          session = { ...session, ...items };
-        },
-        remove: async (key: string) => {
-          delete session[key];
-        },
-        onChanged: { addListener: () => undefined, removeListener: () => undefined },
-      },
-    },
-    tabs: {
-      query: async () => [{ url: "https://www.example.com/login" }],
-      onActivated: { addListener: () => undefined },
-      onUpdated: { addListener: () => undefined },
-    },
-    runtime: {
-      getManifest: () => ({ version: "0.2.0", version_name: "0.2.0" }),
-      onMessage: {
-        addListener: (next: MessageListener) => listeners.add(next),
-        removeListener: (next: MessageListener) => listeners.delete(next),
-      },
-      sendMessage: (message: unknown) =>
-        new Promise((resolve, reject) => {
-          let handled = false;
-          for (const listener of listeners) {
-            handled = listener(message, {}, resolve) || handled;
-          }
-          if (!handled) {
-            reject(new Error("Message was not handled"));
-          }
-        }),
-    },
-  });
-  return { local: () => local };
-}
-
 afterEach(async () => {
   vi.unstubAllGlobals();
   await stopTestServices();
 });
-
-async function pairedClient(serviceUrl: string) {
-  const { createChromeDesktopConnection } =
-    await import("../src/shared/sync/chrome-desktop-connection");
-  const { createChromeDesktopMigration } =
-    await import("../src/shared/sync/chrome-desktop-migration");
-  const { registerVaultMessages } = await import("../src/background/messages");
-  const { createChromeStayKeyClient } = await import("../src/shared/stay-key-client");
-  const connection = createChromeDesktopConnection(serviceUrl);
-  const migration = createChromeDesktopMigration(serviceUrl);
-  const unsubscribe = registerVaultMessages({ connection, migration });
-  const client = createChromeStayKeyClient();
-  await client.hydrate();
-  await expect(client.pairDesktop?.("ABCD2345")).resolves.toEqual({ ok: true });
-  return { client, connection, unsubscribe };
-}
 
 it("a paired fresh install unlocks the cached vault and reads entries", async () => {
   installRuntime();
@@ -135,9 +62,11 @@ it("an unlocked session reads the cache but rejects writes while Desktop is offl
     expect(client.getSnapshot().entries).toEqual([ENTRY]);
 
     await expect(client.saveEntries([ENTRY], sessionId)).rejects.toThrow(/只读/);
-    await expect(client.updateSettings({ listMaskEnabled: false })).rejects.toThrow(/只读/);
+    await expect(client.updateSettings({ idleLockMs: 60_000 })).rejects.toThrow(/只读/);
     await expect(client.resetPin("654321")).rejects.toThrow(/只读/);
     await expect(client.updateRecoveryCredentials("Q", "answer-123")).rejects.toThrow(/只读/);
+    await expect(client.updateSettings({ listMaskEnabled: false })).resolves.toBe(true);
+    expect(client.getSnapshot().settings.listMaskEnabled).toBe(false);
     expect(client.getSnapshot().entries).toEqual([ENTRY]);
   } finally {
     unsubscribe();
@@ -198,7 +127,7 @@ it("writes resume after the service recovers and the client refreshes", async ()
   }
 });
 
-it("does not lock an unlocked session when Desktop publishes a new envelope", async () => {
+it("applies a same-key remote update to the unlocked session without locking it", async () => {
   installRuntime();
   const envelope = await encryptedEnvelope("123456", [ENTRY]);
   const service = await startTestService(undefined, envelope);
@@ -208,9 +137,10 @@ it("does not lock an unlocked session when Desktop publishes a new envelope", as
     await client.unlockWithPin("123456");
     expect(client.getSnapshot().unlocked).toBe(true);
 
-    const updated = await encryptedEnvelope("123456", [ENTRY], 2);
-    service.setEnvelope(updated);
+    const remoteEntry = { ...ENTRY, id: "entry-2", host: "remote.example" };
+    service.setEnvelope(await remoteUpdate(envelope, "123456", [ENTRY, remoteEntry], 2));
     await vi.waitFor(() => expect(connection.getState().syncRevision).toBe(2));
+    await vi.waitFor(() => expect(client.getSnapshot().entries).toEqual([ENTRY, remoteEntry]));
     expect(client.getSnapshot().unlocked).toBe(true);
   } finally {
     unsubscribe();

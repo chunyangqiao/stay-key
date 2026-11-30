@@ -1,8 +1,8 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 
-import { createVaultService } from "@stay-key/core";
-import { SYNC_PROTOCOL_VERSION, SYNC_SERVICE_PATHS } from "@stay-key/protocol";
+import { createVaultService, encryptVaultPayload } from "@stay-key/core";
+import { SYNC_PROTOCOL_VERSION, SYNC_SERVICE_PATHS, parseSyncEnvelope } from "@stay-key/protocol";
 import { WebSocketServer } from "ws";
 
 import type { PersistedVault, VaultEntry } from "@stay-key/core";
@@ -18,6 +18,8 @@ export type TestService = {
   pairings: string[];
   tokens: string[];
   migrations: unknown[];
+  submissions: SyncEnvelope[];
+  currentEnvelope(): SyncEnvelope | undefined;
   setEnvelope(envelope: SyncEnvelope, options?: { broadcast?: boolean }): void;
   dropConnections(): void;
   stop(): Promise<void>;
@@ -57,6 +59,26 @@ export async function encryptedEnvelope(
   };
 }
 
+/** A protocol-consistent remote edit: same key material, new encrypted payload, next revision. */
+export async function remoteUpdate(
+  base: SyncEnvelope,
+  pin: string,
+  entries: VaultEntry[],
+  syncRevision: number,
+): Promise<SyncEnvelope> {
+  const reader = createVaultService({
+    read: async () => base.vault,
+    async write() {},
+    async clear() {},
+  });
+  const unlocked = await reader.unlockWithPin(pin);
+  if (!unlocked.ok) {
+    throw new Error("expected the base envelope to unlock");
+  }
+  const vault = await encryptVaultPayload(unlocked.dek, base.vault, { entries });
+  return { ...base, syncRevision, vault };
+}
+
 export async function startTestService(
   reply: (code: string) => PairingReply = () => ({
     status: 201,
@@ -72,6 +94,7 @@ export async function startTestService(
   const pairings: string[] = [];
   const tokens: string[] = [];
   const migrations: unknown[] = [];
+  const submissions: SyncEnvelope[] = [];
   const sockets = new Set<WebSocket>();
   let envelope = initialEnvelope;
   let stopping: Promise<void> | undefined;
@@ -88,6 +111,57 @@ export async function startTestService(
       }
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify(envelope));
+      return;
+    }
+    if (request.method === "PUT" && request.url === SYNC_SERVICE_PATHS.envelope) {
+      if (request.headers.authorization !== "Bearer token-1") {
+        response.writeHead(401, { "content-type": "application/json" });
+        response.end(JSON.stringify({ code: "not-paired" }));
+        return;
+      }
+      void readBody(request)
+        .then((raw) => {
+          const parsed = parseSyncEnvelope(JSON.parse(raw));
+          if (!parsed.ok) {
+            const status = parsed.error.code === "invalid-envelope" ? 400 : 426;
+            response.writeHead(status, { "content-type": "application/json" });
+            response.end(JSON.stringify(parsed.error));
+            return;
+          }
+          const currentRevision = envelope?.syncRevision ?? 0;
+          const currentAuthRevision = envelope?.authRevision ?? 0;
+          if (
+            parsed.envelope.syncRevision !== currentRevision ||
+            parsed.envelope.authRevision < currentAuthRevision
+          ) {
+            response.writeHead(409, { "content-type": "application/json" });
+            response.end(
+              JSON.stringify({
+                code: "sync-conflict",
+                expectedSyncRevision: parsed.envelope.syncRevision,
+                currentSyncRevision: currentRevision,
+              }),
+            );
+            return;
+          }
+          const committed: SyncEnvelope = {
+            ...parsed.envelope,
+            syncRevision: currentRevision + 1,
+          };
+          submissions.push(parsed.envelope);
+          envelope = committed;
+          response.writeHead(200, { "content-type": "application/json" });
+          response.end(JSON.stringify(committed));
+          const payload = JSON.stringify({
+            type: "envelope-updated",
+            syncRevision: committed.syncRevision,
+            authRevision: committed.authRevision,
+          });
+          for (const socket of sockets) {
+            socket.send(payload);
+          }
+        })
+        .catch(() => response.writeHead(400).end());
       return;
     }
     if (request.method === "POST" && request.url === SYNC_SERVICE_PATHS.migration) {
@@ -143,6 +217,8 @@ export async function startTestService(
     pairings,
     tokens,
     migrations,
+    submissions,
+    currentEnvelope: () => envelope,
     setEnvelope(next, options) {
       envelope = next;
       if (options?.broadcast === false) {

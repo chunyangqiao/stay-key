@@ -68,7 +68,11 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
   async function commit(submitted: SyncEnvelope): Promise<CommitResult> {
     const current = await storage.read();
     const currentRevision = current?.syncRevision ?? 0;
-    if (submitted.syncRevision !== currentRevision) {
+    const currentAuthRevision = current?.authRevision ?? 0;
+    if (
+      submitted.syncRevision !== currentRevision ||
+      submitted.authRevision < currentAuthRevision
+    ) {
       return {
         ok: false,
         error: {
@@ -86,7 +90,6 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
       vault: submitted.vault,
     };
     await storage.write(next);
-    broadcast(next);
     return { ok: true, envelope: next };
   }
 
@@ -283,10 +286,8 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
     }
   }
 
-  const unsubscribeMigrations = migrations.subscribe((event) => {
-    if (event.type === "committed") {
-      broadcast(event.envelope);
-    }
+  const unsubscribeStorage = storage.subscribe((envelope) => {
+    broadcast(envelope);
   });
 
   let stopped: Promise<void> | undefined;
@@ -295,7 +296,7 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
     port: address.port,
     stop() {
       stopped ??= (async () => {
-        unsubscribeMigrations();
+        unsubscribeStorage();
         for (const client of events.clients) {
           client.terminate();
         }

@@ -1,5 +1,7 @@
 import { DEFAULT_CLIPBOARD_CLEAR_MS, DEFAULT_IDLE_LOCK_MS } from "@stay-key/core";
 
+import type { VaultSettings } from "@stay-key/core";
+
 export const idleLockOptionsMs = [
   { value: 1 * 60 * 1000, label: "1 分钟" },
   { value: DEFAULT_IDLE_LOCK_MS, label: "2 分钟（默认）" },
@@ -21,6 +23,45 @@ export const themeOptions = [
 ] as const;
 
 export type ThemePreference = (typeof themeOptions)[number]["value"];
+
+export type DisplaySettings = Partial<
+  Pick<VaultSettings, "listMaskEnabled" | "currentSiteSegmentEnabled">
+>;
+
+/** Throws on unsupported durations; display preferences stay client-local and never enter the vault. */
+export function partitionSettingsUpdate(partial: Partial<VaultSettings>): {
+  security: Partial<VaultSettings>;
+  display: DisplaySettings;
+} {
+  const { idleLockMs, clipboardClearMs, listMaskEnabled, currentSiteSegmentEnabled } = partial;
+  if (
+    idleLockMs !== undefined &&
+    !idleLockOptionsMs.some((option) => option.value === idleLockMs)
+  ) {
+    throw new Error("不支持的空闲锁定时长");
+  }
+  if (
+    clipboardClearMs !== undefined &&
+    !clipboardClearOptionsMs.some((option) => option.value === clipboardClearMs)
+  ) {
+    throw new Error("不支持的剪贴板清除时长");
+  }
+  const security: Partial<VaultSettings> = {};
+  if (idleLockMs !== undefined) {
+    security.idleLockMs = idleLockMs;
+  }
+  if (clipboardClearMs !== undefined) {
+    security.clipboardClearMs = clipboardClearMs;
+  }
+  const display: DisplaySettings = {};
+  if (listMaskEnabled !== undefined) {
+    display.listMaskEnabled = listMaskEnabled;
+  }
+  if (currentSiteSegmentEnabled !== undefined) {
+    display.currentSiteSegmentEnabled = currentSiteSegmentEnabled;
+  }
+  return { security, display };
+}
 
 /** Placeholder until Product provides a real Issues URL. */
 export const GITHUB_ISSUES_URL: string | undefined =

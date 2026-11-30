@@ -19,6 +19,7 @@ import { createSafeStorageProtector } from "./safe-storage";
 import { createSerialQueue } from "./serial-queue";
 import { createMemorySessionStorage } from "./session-storage";
 import { startSyncService } from "./sync-service";
+import { createSyncedVaultStorage } from "./synced-vault-storage";
 import { createTray } from "./tray";
 import { createFileVaultStorage } from "./vault-storage";
 import { createMainWindow } from "./window";
@@ -83,6 +84,11 @@ async function start(): Promise<void> {
     vaultStorage,
     path.join(userDataDir, "sync-state.json"),
   );
+  const syncedVaultStorage = createSyncedVaultStorage({
+    storage: envelopeStorage,
+    vaultStorage,
+    serialize,
+  });
   const migrations = createMigrationManager({
     storage: envelopeStorage,
     serialize,
@@ -125,11 +131,13 @@ async function start(): Promise<void> {
       return canceled ? undefined : filePath;
     },
     userDataDir,
-    vaultStorage,
+    vaultStorage: syncedVaultStorage,
     sessionStorage: createMemorySessionStorage(),
     preferences,
     pairing,
     migrations,
+    envelopes: envelopeStorage,
+    withAuthRevisionBump: (action) => syncedVaultStorage.withAuthRevisionBump(action),
   });
   ipcMain.handle(CLIENT_REQUEST_CHANNEL, (_event, payload: unknown) => host.handle(payload));
   host.subscribe((event) => {

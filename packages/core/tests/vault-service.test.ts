@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { COOLDOWN_MS, createVaultService } from "../src";
+import {
+  COOLDOWN_MS,
+  createVaultService,
+  encryptVaultPayload,
+  mergeVaultSettings,
+  resetPinVault,
+  updateRecoveryVault,
+} from "../src";
 
 import type { PersistedVault, VaultStorage } from "../src";
 
@@ -181,5 +188,39 @@ describe("vault service", () => {
 
     expect(saved).toBeUndefined();
     expect(storage.snapshot()).toEqual(created.vault);
+  });
+});
+
+describe("pure vault mutations", () => {
+  it("computes the next vault without touching storage and stays unlockable", async () => {
+    const storage = memoryStorage();
+    const created = await createVaultService(storage).createVault(credentials);
+    const before = storage.snapshot();
+
+    const withEntries = await encryptVaultPayload(created.dek, created.vault, { entries: [entry] });
+    const withNewPin = await resetPinVault({ dek: created.dek, vault: withEntries, pin: "654321" });
+    const withNewRecovery = await updateRecoveryVault({
+      dek: created.dek,
+      vault: withNewPin,
+      recoveryQuestion: "新的安全问题",
+      recoveryAnswer: "new-answer-1",
+    });
+    const withSettings = mergeVaultSettings(withNewRecovery, { idleLockMs: 300_000 });
+
+    expect(storage.snapshot()).toEqual(before);
+
+    const reopened = createVaultService({
+      read: async () => withSettings,
+      async write() {},
+      async clear() {},
+    });
+    const unlocked = await reopened.unlockWithPin("654321");
+    expect(unlocked.ok).toBe(true);
+    if (unlocked.ok) {
+      expect(unlocked.payload).toEqual({ entries: [entry] });
+    }
+    expect(withSettings.recoveryQuestion).toBe("新的安全问题");
+    expect(withSettings.settings).toEqual({ ...created.vault.settings, idleLockMs: 300_000 });
+    await expect(reopened.unlockWithPin("123456")).resolves.toMatchObject({ ok: false });
   });
 });

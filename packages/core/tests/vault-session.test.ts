@@ -4,6 +4,7 @@ import {
   createVaultService,
   createVaultSession,
   generateDek,
+  type PersistedVault,
   type VaultSessionStorage,
 } from "../src";
 import { legacyVaultV1 } from "./v1-vault.fixture";
@@ -186,6 +187,84 @@ it("ignores an earlier removal notification while a new unlock is starting or al
   expect(await session.setUnlockedSession(unlocked, stamp)).toBe(true);
   expect(session.observeRemoval(10_000)).toBe(false);
   expect(session.isCurrent(stamp)).toBe(true);
+});
+
+it("applies a remote vault to the unlocked session without asking for the PIN again", async () => {
+  const storage = memorySessionStorage();
+  let stored: PersistedVault | undefined = legacyVaultV1;
+  const readVault = async () => stored;
+  const service = createVaultService({
+    read: readVault,
+    async write(vault) {
+      stored = vault;
+    },
+    async clear() {
+      stored = undefined;
+    },
+  });
+  const unlocked = await service.unlockWithPin("246810");
+  if (!unlocked.ok) {
+    throw new Error("expected the v1 fixture to unlock");
+  }
+  const session = createVaultSession(storage, readVault);
+  await session.setUnlockedSession(unlocked, session.stamp());
+  const sessionId = session.getState().sessionId;
+
+  const remoteEntry = {
+    id: "remote-1",
+    host: "remote.example",
+    username: "bob",
+    password: "remote-secret",
+    tags: ["工作"],
+    updatedAt: "2026-11-30T00:00:00.000Z",
+  };
+  const remote = await service.saveVaultPayload(unlocked.dek, unlocked.vault, {
+    entries: [remoteEntry],
+  });
+  if (!remote) {
+    throw new Error("expected the remote payload to be saved");
+  }
+  expect(session.getState().payload?.entries.map((entry) => entry.id)).toEqual(["legacy-1"]);
+
+  expect(await session.applyRemoteVault(remote)).toBe(true);
+  expect(session.getState()).toMatchObject({ unlocked: true, sessionId, vault: remote });
+  expect(session.getState().payload?.entries).toEqual([remoteEntry]);
+});
+
+it("invalidates the session when a remote vault no longer decrypts with the session key", async () => {
+  const storage = memorySessionStorage();
+  const session = createVaultSession(storage, async () => legacyVaultV1);
+  const service = createVaultService({
+    read: async () => legacyVaultV1,
+    async write() {},
+    async clear() {},
+  });
+  const unlocked = await service.unlockWithPin("246810");
+  if (!unlocked.ok) {
+    throw new Error("expected the v1 fixture to unlock");
+  }
+  await session.setUnlockedSession(unlocked, session.stamp());
+
+  const replaced = await createVaultService({
+    read: async () => undefined,
+    async write() {},
+    async clear() {},
+  }).createVault({
+    pin: "111222",
+    recoveryQuestion: "第一只宠物的名字",
+    recoveryAnswer: "Mochi the cat",
+  });
+
+  expect(await session.applyRemoteVault(replaced.vault)).toBe(false);
+  expect(session.getState()).toMatchObject({ unlocked: false, payload: undefined, dek: undefined });
+  expect(await storage.read()).toBeUndefined();
+});
+
+it("leaves a locked session untouched when a remote vault arrives", async () => {
+  const storage = memorySessionStorage();
+  const session = createVaultSession(storage, async () => legacyVaultV1);
+  expect(await session.applyRemoteVault(legacyVaultV1)).toBe(false);
+  expect(session.getState().unlocked).toBe(false);
 });
 
 it.each(["removed", "replaced"])(
