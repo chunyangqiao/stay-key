@@ -12,6 +12,7 @@
 
 - After making code changes, run `pnpm lint:fix` at the repo root (or `pnpm --filter <package> lint:fix`). It also formats the package, so no separate `pnpm fmt` is needed.
 - Before finishing, run `pnpm lint` (warnings fail the check) and `pnpm typecheck`.
+- `pnpm check:workspace` verifies every workspace package is registered in the Changesets fixed group. CI runs it with the other checks.
 - CI runs those checks and `pnpm test` on every pull request; the pre-commit hook only formats and lints staged files.
 - Run long builds unpiped so their progress stays visible; a pipe such as `| tail` buffers everything until the command exits, which reads as a hang.
 - Desktop tests and native smoke checks (file dialogs, windows, tray): see [Desktop testing](docs/engineering/desktop-testing.md).
@@ -23,7 +24,7 @@
 
 ## Project Map
 
-Stay Key is a pnpm workspace (`apps/*`, `packages/*`). The root `stay-key` package is the product version anchor: Changesets keeps it, `@stay-key/core`, `@stay-key/ui`, `@stay-key/protocol`, `@stay-key/assets`, `@stay-key/extension`, and `@stay-key/desktop` in one `fixed` group. The workspace has six packages; package boundaries are in `docs/adr/0006-monorepo-package-boundaries.md`.
+Stay Key is a pnpm workspace (`apps/*`, `packages/*`). The root `stay-key` package is the product version anchor: Changesets keeps it, `@stay-key/core`, `@stay-key/ui`, `@stay-key/protocol`, `@stay-key/assets`, `@stay-key/extension`, and `@stay-key/desktop` in one `fixed` group. Package boundaries are in `docs/adr/0006-monorepo-package-boundaries.md`; `pnpm-workspace.yaml` is the authoritative package list.
 
 - `packages/core` (`@stay-key/core`) holds the platform-independent vault v1 schema, crypto, and `createVaultService(storage)`. It must not import Chrome, DOM, or Electron APIs; clients inject a `VaultStorage` adapter. Its tests run in Node.
 - `packages/ui` (`@stay-key/ui`) holds the platform-neutral `StayKeyClient` contract and shared business pages. It must not import Chrome, Electron, or platform global APIs; hosts inject a client implementation. Its tests run in jsdom.
