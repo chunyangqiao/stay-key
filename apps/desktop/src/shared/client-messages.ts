@@ -1,4 +1,5 @@
 import type {
+  CreatePairingCodeResult,
   StayKeyAppInfo,
   StayKeyClient,
   StayKeyState,
@@ -26,6 +27,7 @@ export type ClientRequest =
   | { type: "update-settings"; partial: Parameters<StayKeyClient["updateSettings"]>[0] }
   | { type: "reset-pin"; pin: string }
   | { type: "update-recovery"; question: string; answer: string }
+  | { type: "create-pairing-code" }
   | { type: "is-authorized"; sessionId: string }
   | { type: "read-entry-file"; sessionId: string }
   | { type: "write-entry-file"; sessionId: string }
@@ -38,7 +40,13 @@ export type ClientRequest =
   | { type: "open-shortcuts" }
   | { type: "open-url"; url: string };
 
-export type ClientResult = UnlockOutcome | boolean | string | StayKeyAppInfo | undefined;
+export type ClientResult =
+  | UnlockOutcome
+  | CreatePairingCodeResult
+  | boolean
+  | string
+  | StayKeyAppInfo
+  | undefined;
 
 export type ClientResponse =
   | { ok: true; state: StayKeyState; result?: ClientResult; revision: number }

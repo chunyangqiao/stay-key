@@ -11,6 +11,7 @@ export const panelPaths = {
   settingsClipboard: "/settings/clipboard",
   settingsAbout: "/settings/about",
   settingsRecovery: "/settings/recovery",
+  settingsPairing: "/settings/pairing",
 } as const;
 
 export type SessionRegion = "setup" | "locked" | "app";

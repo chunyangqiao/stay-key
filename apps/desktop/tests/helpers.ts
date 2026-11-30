@@ -4,8 +4,26 @@ import { createPreferencesStorage } from "@/main/preferences-storage";
 import { createMemorySessionStorage } from "@/main/session-storage";
 import { createFileVaultStorage } from "@/main/vault-storage";
 
+import type { CredentialProtector } from "@/main/client-credentials";
 import type { ClientHost, ClientHostPorts } from "@/main/client-host";
 import type { StayKeyBridge } from "@/shared/client-messages";
+
+const TEST_PROTECTION_PREFIX = "test-protected:";
+
+export function createTestProtector(available = true): CredentialProtector {
+  return {
+    isAvailable: () => available,
+    encrypt: (value) =>
+      Buffer.from(TEST_PROTECTION_PREFIX + Buffer.from(value, "utf8").toString("base64")),
+    decrypt: (value) => {
+      const encoded = value.toString("utf8");
+      if (!encoded.startsWith(TEST_PROTECTION_PREFIX)) {
+        throw new Error("not protected");
+      }
+      return Buffer.from(encoded.slice(TEST_PROTECTION_PREFIX.length), "base64").toString("utf8");
+    },
+  };
+}
 
 export const onboarding = {
   pin: "123456",

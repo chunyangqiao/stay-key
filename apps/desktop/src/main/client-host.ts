@@ -26,6 +26,7 @@ import {
 import { saveDesktopEntryFile } from "./entry-file";
 import { createSerialQueue } from "./serial-queue";
 
+import type { PairingManager } from "./pairing";
 import type { DesktopPreferences, PreferencesStorage } from "./preferences-storage";
 import type {
   PersistedVault,
@@ -59,6 +60,7 @@ const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("update-settings"), partial: vaultSettingsSchema.partial() }),
   z.object({ type: z.literal("reset-pin"), pin: z.string() }),
   z.object({ type: z.literal("update-recovery"), question: z.string(), answer: z.string() }),
+  z.object({ type: z.literal("create-pairing-code") }),
   z.object({ type: z.literal("is-authorized"), sessionId: z.string() }),
   z.object({ type: z.literal("read-entry-file"), sessionId: z.string() }),
   z.object({ type: z.literal("write-entry-file"), sessionId: z.string() }),
@@ -92,6 +94,7 @@ const APP_PATHS = new Set<string>([
   panelPaths.settingsClipboard,
   panelPaths.settingsAbout,
   panelPaths.settingsRecovery,
+  panelPaths.settingsPairing,
 ]);
 
 export type ClientHostPorts = {
@@ -104,6 +107,7 @@ export type ClientHostPorts = {
   vaultStorage: VaultStorage;
   sessionStorage: VaultSessionStorage;
   preferences: PreferencesStorage;
+  pairing?: PairingManager;
   now?(): number;
 };
 
@@ -153,6 +157,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
       pinCooldownUntil: state.vault?.masterCooldownUntil,
       recoveryCooldownUntil: state.vault?.recoveryCooldownUntil,
       sync: { status: "local-only" },
+      pairing: ports.pairing?.snapshot(),
       appInfo: ports.getAppInfo(),
     };
   }
@@ -170,7 +175,13 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
     }
   }
 
-  session.subscribe(broadcast);
+  session.subscribe(() => {
+    if (!session.getState().unlocked) {
+      ports.pairing?.clearCode();
+    }
+    broadcast();
+  });
+  ports.pairing?.subscribe(broadcast);
 
   async function lockNow(reason: LockReason): Promise<void> {
     if (session.getState().unlocked) {
@@ -274,6 +285,15 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
       case "get-active-host":
       case "get-action-shortcut":
         return undefined;
+      case "create-pairing-code": {
+        if (!session.getState().unlocked) {
+          throw new Error("请先解锁保险库");
+        }
+        if (ports.pairing === undefined) {
+          throw new Error("此客户端不支持配对码");
+        }
+        return ports.pairing.createCode();
+      }
       case "open-shortcuts":
         return false;
       case "open-url": {

@@ -18,7 +18,7 @@ import type { StayKeyClient } from "../client";
 export function SettingsHubScreen() {
   const navigate = useNavigate();
   const client = useStayKeyClient();
-  const { settings, appInfo } = useStayKeyState();
+  const { settings, appInfo, pairing } = useStayKeyState();
   const VERSION = appInfo.version;
   const { resolvedTheme, setTheme } = useTheme();
 
@@ -74,6 +74,13 @@ export function SettingsHubScreen() {
             label="安全提示问题"
             onClick={() => void navigate(panelPaths.settingsRecovery)}
           />
+          {pairing ? (
+            <SettingsNavRow
+              label="已连接的设备"
+              value={pairing.clients.length > 0 ? `${String(pairing.clients.length)} 台` : "未配对"}
+              onClick={() => void navigate(panelPaths.settingsPairing)}
+            />
+          ) : null}
         </SettingsGroup>
 
         <SectionLabel className="mt-6">使用体验</SectionLabel>

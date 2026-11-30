@@ -5,10 +5,14 @@ import path from "node:path";
 import { createVaultService } from "@stay-key/core";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
+import { createFileClientCredentialStore } from "@/main/client-credentials";
 import { createClientHost } from "@/main/client-host";
+import { createPairingManager } from "@/main/pairing";
 import { createPreferencesStorage } from "@/main/preferences-storage";
 import { createMemorySessionStorage } from "@/main/session-storage";
 import { createFileVaultStorage } from "@/main/vault-storage";
+
+import { createTestProtector } from "./helpers";
 
 import type { ClientHost } from "@/main/client-host";
 import type { ClientEvent } from "@/shared/client-messages";
@@ -539,4 +543,69 @@ it("上次页面只接受应用内路径，重启后可读回且不触碰保险�
 
   const restarted = createClientHost(restartedPorts(ports));
   expect(await resultOf(restarted, { type: "get-last-page" })).toBe("/settings");
+});
+
+it("生成配对码要求解锁，授权后广播客户端列表，锁定时清空待用配对码", async () => {
+  const { ports } = fakePorts();
+  const credentials = createFileClientCredentialStore(
+    path.join(userDataDir, "paired-clients.json"),
+    createTestProtector(),
+  );
+  const pairing = createPairingManager({ credentials, createCode: () => "ABCD2345" });
+  const host = createClientHost({ ...ports, pairing });
+  const events: ClientEvent[] = [];
+  host.subscribe((event) => events.push(event));
+
+  await host.handle({ type: "hydrate" });
+  expect(await host.handle({ type: "create-pairing-code" })).toEqual({
+    ok: false,
+    error: "请先解锁保险库",
+  });
+
+  const created = await host.handle({ type: "create-vault", input: onboarding });
+  expect(created).toMatchObject({
+    ok: true,
+    state: { pairing: { credentialStorageAvailable: true, code: undefined, clients: [] } },
+  });
+
+  expect(await host.handle({ type: "create-pairing-code" })).toMatchObject({
+    ok: true,
+    result: { ok: true, code: { value: "ABCD2345" } },
+    state: { pairing: { code: { value: "ABCD2345" } } },
+  });
+
+  expect(await pairing.redeem("ABCD-2345", "工作资料")).toMatchObject({
+    ok: true,
+    client: { clientName: "工作资料" },
+  });
+  expect(events.at(-1)?.state.pairing).toMatchObject({
+    code: undefined,
+    clients: [{ clientName: "工作资料" }],
+  });
+
+  const generatedAgain = await host.handle({ type: "create-pairing-code" });
+  expect(generatedAgain).toMatchObject({ ok: true, state: { pairing: { code: {} } } });
+
+  const locked = await host.handle({ type: "lock" });
+  expect(locked).toMatchObject({ ok: true, state: { pairing: { code: undefined } } });
+  expect(events.at(-1)?.state.pairing?.code).toBeUndefined();
+});
+
+it("系统凭据存储不可用时，Desktop 报告配对已停用", async () => {
+  const { ports } = fakePorts();
+  const credentials = createFileClientCredentialStore(
+    path.join(userDataDir, "paired-clients.json"),
+    createTestProtector(false),
+  );
+  const host = createClientHost({
+    ...ports,
+    pairing: createPairingManager({ credentials }),
+  });
+  await host.handle({ type: "create-vault", input: onboarding });
+
+  expect(await host.handle({ type: "create-pairing-code" })).toMatchObject({
+    ok: true,
+    result: { ok: false, error: { code: "pairing-unavailable" } },
+    state: { pairing: { credentialStorageAvailable: false } },
+  });
 });

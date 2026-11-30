@@ -6,11 +6,14 @@ import { app, clipboard, dialog, ipcMain, powerMonitor, shell } from "electron";
 import { CLIENT_EVENT_CHANNEL, CLIENT_REQUEST_CHANNEL } from "@/shared/client-messages";
 
 import { resolveAssetUrls } from "./assets";
+import { createFileClientCredentialStore } from "./client-credentials";
 import { createClientHost } from "./client-host";
 import { createSecretClipboard } from "./clipboard";
 import { createFileEnvelopeStorage } from "./envelope-storage";
 import { createAppLifecycle } from "./lifecycle";
+import { createPairingManager } from "./pairing";
 import { createPreferencesStorage } from "./preferences-storage";
+import { createSafeStorageProtector } from "./safe-storage";
 import { createMemorySessionStorage } from "./session-storage";
 import { startSyncService } from "./sync-service";
 import { createTray } from "./tray";
@@ -67,11 +70,19 @@ async function start(): Promise<void> {
     readText: () => clipboard.readText(),
   });
   const vaultStorage = createFileVaultStorage(path.join(userDataDir, "vault.json"));
+  const credentials = createFileClientCredentialStore(
+    path.join(userDataDir, "paired-clients.json"),
+    createSafeStorageProtector(),
+  );
+  const pairing = createPairingManager({ credentials });
   const syncService = await startSyncService({
     storage: createFileEnvelopeStorage(vaultStorage, path.join(userDataDir, "sync-state.json")),
+    credentials,
+    pairing,
     port: SYNC_SERVICE_PORT,
   }).catch((error: unknown) => {
     console.error("无法启动本地同步服务。", error);
+    pairing.setServiceAvailable(false);
     return undefined;
   });
   const host = createClientHost({
@@ -98,6 +109,7 @@ async function start(): Promise<void> {
     vaultStorage,
     sessionStorage: createMemorySessionStorage(),
     preferences,
+    pairing,
   });
   ipcMain.handle(CLIENT_REQUEST_CHANNEL, (_event, payload: unknown) => host.handle(payload));
   host.subscribe((event) => {
