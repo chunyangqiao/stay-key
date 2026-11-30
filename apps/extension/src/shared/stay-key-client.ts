@@ -9,11 +9,14 @@ import {
   stayKeyClientEventSchema,
   stayKeyClientResponseSchema,
   stayKeyAppInfoSchema,
+  pairDesktopResultSchema,
   unlockOutcomeSchema,
 } from "@stay-key/ui/client-schema";
 
 import { type ClientRequest, type ClientResult } from "./client-messages";
 import { readEntryFile, writeEntryFile } from "./entry-file-client";
+
+import type { PairDesktopResult } from "@stay-key/ui/client";
 
 export function createChromeStayKeyClient(): StayKeyClient {
   const manifest = chrome.runtime.getManifest();
@@ -137,6 +140,12 @@ export function createChromeStayKeyClient(): StayKeyClient {
     },
     async updateRecoveryCredentials(question, answer) {
       return (await send<boolean>({ type: "update-recovery", question, answer })) === true;
+    },
+    async pairDesktop(code) {
+      const result = await send<PairDesktopResult>({ type: "pair-desktop", code });
+      return result
+        ? pairDesktopResultSchema.parse(result)
+        : { ok: false, error: "service-unavailable" };
     },
     isAuthorized,
     async copyText(value) {

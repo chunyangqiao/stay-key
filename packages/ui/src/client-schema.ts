@@ -30,6 +30,21 @@ export const createPairingCodeResultSchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(false), error: z.object({ code: z.literal("pairing-unavailable") }) }),
 ]);
 
+export const pairDesktopResultSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true) }),
+  z.object({
+    ok: z.literal(false),
+    error: z.enum([
+      "invalid-code",
+      "expired-code",
+      "used-code",
+      "invalid-request",
+      "unavailable",
+      "service-unavailable",
+    ]),
+  }),
+]);
+
 export const unlockOutcomeSchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true) }),
   z.object({
@@ -52,7 +67,9 @@ export const stayKeyStateSchema = z.object({
   recoveryQuestion: z.string().optional(),
   pinCooldownUntil: z.number().optional(),
   recoveryCooldownUntil: z.number().optional(),
-  sync: z.object({ status: z.literal("local-only") }),
+  sync: z.object({
+    status: z.enum(["local-only", "unpaired", "connecting", "connected", "disconnected"]),
+  }),
   pairing: pairingStateSchema.optional(),
   appInfo: stayKeyAppInfoSchema,
 });

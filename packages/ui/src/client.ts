@@ -7,8 +7,21 @@ import {
   type VaultSettings,
 } from "@stay-key/core";
 
-export type SyncStatus = "local-only";
+export type SyncStatus = "local-only" | "unpaired" | "connecting" | "connected" | "disconnected";
 export type LockReason = "user" | "idle" | "system";
+
+export type PairDesktopResult =
+  | { ok: true }
+  | {
+      ok: false;
+      error:
+        | "invalid-code"
+        | "expired-code"
+        | "used-code"
+        | "invalid-request"
+        | "unavailable"
+        | "service-unavailable";
+    };
 
 export type PairingCode = {
   value: string;
@@ -109,6 +122,7 @@ export type StayKeyClient = {
   resetPin(pin: string): Promise<boolean>;
   updateRecoveryCredentials(question: string, answer: string): Promise<boolean>;
   createPairingCode?(): Promise<CreatePairingCodeResult>;
+  pairDesktop?(code: string): Promise<PairDesktopResult>;
   isAuthorized(sessionId: string): Promise<boolean>;
   copyText(value: string): Promise<void>;
   getActiveHost(): Promise<string | undefined>;

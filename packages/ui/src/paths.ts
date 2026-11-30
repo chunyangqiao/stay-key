@@ -1,4 +1,7 @@
+import type { SyncStatus } from "./client";
+
 export const panelPaths = {
+  connect: "/connect",
   welcome: "/welcome",
   setupPin: "/setup/pin",
   setupRecovery: "/setup/recovery",
@@ -14,11 +17,18 @@ export const panelPaths = {
   settingsPairing: "/settings/pairing",
 } as const;
 
-export type SessionRegion = "setup" | "locked" | "app";
+export type SessionRegion = "connect" | "setup" | "locked" | "app";
 
 let stagedAppPath: string | undefined;
 
-export function sessionRegion(hasVault: boolean, unlocked: boolean): SessionRegion {
+export function sessionRegion(
+  sync: SyncStatus,
+  hasVault: boolean,
+  unlocked: boolean,
+): SessionRegion {
+  if (!hasVault && sync !== "local-only") {
+    return "connect";
+  }
   if (!hasVault) {
     return "setup";
   }
@@ -29,6 +39,9 @@ export function sessionRegion(hasVault: boolean, unlocked: boolean): SessionRegi
 }
 
 export function regionHomePath(region: SessionRegion): string {
+  if (region === "connect") {
+    return panelPaths.connect;
+  }
   if (region === "setup") {
     return panelPaths.welcome;
   }

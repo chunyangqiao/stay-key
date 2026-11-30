@@ -1,10 +1,18 @@
 import { afterEach, expect, it, vi } from "vitest";
 
+import { startTestService, stopTestServices } from "./desktop-service-harness";
+
 type MessageListener = (
   message: unknown,
   sender: unknown,
   sendResponse: (response: unknown) => void,
 ) => boolean;
+
+const ONBOARDING = {
+  pin: "123456",
+  recoveryQuestion: "First pet",
+  recoveryAnswer: "Mochi the cat",
+};
 
 function installRuntime({
   queryTabs = async (): Promise<Array<{ url: string }>> => [
@@ -27,6 +35,9 @@ function installRuntime({
         get: async () => local,
         set: async (items: Record<string, unknown>) => {
           local = { ...local, ...items };
+        },
+        remove: async (key: string) => {
+          delete local[key];
         },
       },
       session: {
@@ -67,6 +78,7 @@ function installRuntime({
     },
   });
   return {
+    local: () => local,
     emit(message: unknown) {
       for (const listener of listeners) {
         listener(message, {}, () => undefined);
@@ -75,7 +87,17 @@ function installRuntime({
   };
 }
 
-it("creates, unlocks, and locks the vault without exposing key material", async () => {
+async function seedLegacyVault(): Promise<void> {
+  const { createVault } = await import("../src/shared/vault/vault");
+  await createVault(ONBOARDING);
+}
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await stopTestServices();
+});
+
+it("unlocks and locks a legacy local vault without exposing key material", async () => {
   let releaseQuery!: () => void;
   const queryGate = new Promise<void>((resolve) => {
     releaseQuery = resolve;
@@ -88,6 +110,7 @@ it("creates, unlocks, and locks the vault without exposing key material", async 
     return [{ url: "https://www.example.com/login" }];
   });
   const runtime = installRuntime({ queryTabs });
+  await seedLegacyVault();
   const { registerVaultMessages } = await import("../src/background/messages");
   const { createChromeStayKeyClient } = await import("../src/shared/stay-key-client");
   const unsubscribe = registerVaultMessages();
@@ -95,11 +118,12 @@ it("creates, unlocks, and locks the vault without exposing key material", async 
     const client = createChromeStayKeyClient();
     readUnlocked = () => client.getSnapshot().unlocked;
     await client.hydrate();
-    await client.createVault({
-      pin: "123456",
-      recoveryQuestion: "First pet",
-      recoveryAnswer: "Mochi the cat",
+    expect(client.getSnapshot()).toMatchObject({
+      hasVault: true,
+      unlocked: false,
+      sync: { status: "local-only" },
     });
+    await client.unlockWithPin("123456");
     expect(client.getSnapshot()).toMatchObject({ hasVault: true, unlocked: true });
     expect(JSON.stringify(client.getSnapshot())).not.toContain("wrappedDek");
     await client.lock();
@@ -139,17 +163,14 @@ it("creates, unlocks, and locks the vault without exposing key material", async 
 
 it("routes entries, settings, clipboard, and current-site commands through background", async () => {
   installRuntime();
+  await seedLegacyVault();
   const { registerVaultMessages } = await import("../src/background/messages");
   const { createChromeStayKeyClient } = await import("../src/shared/stay-key-client");
   const unsubscribe = registerVaultMessages();
   try {
     const client = createChromeStayKeyClient();
     await client.hydrate();
-    await client.createVault({
-      pin: "123456",
-      recoveryQuestion: "First pet",
-      recoveryAnswer: "Mochi the cat",
-    });
+    await client.unlockWithPin("123456");
     const beforeActivity = await chrome.storage.session.get("stay-key.unlocked-session");
     await new Promise((resolve) => setTimeout(resolve, 5));
     await client.touchActivity();
@@ -196,18 +217,13 @@ it("routes entries, settings, clipboard, and current-site commands through backg
 
 it("publishes PIN cooldown after failed unlock attempts", async () => {
   installRuntime();
+  await seedLegacyVault();
   const { registerVaultMessages } = await import("../src/background/messages");
   const { createChromeStayKeyClient } = await import("../src/shared/stay-key-client");
   const unsubscribe = registerVaultMessages();
   try {
     const client = createChromeStayKeyClient();
     await client.hydrate();
-    await client.createVault({
-      pin: "123456",
-      recoveryQuestion: "First pet",
-      recoveryAnswer: "Mochi the cat",
-    });
-    await client.lock();
     for (let attempt = 0; attempt < 4; attempt++) {
       await client.unlockWithPin("000000");
     }
@@ -223,16 +239,13 @@ it("publishes PIN cooldown after failed unlock attempts", async () => {
 
 it("keeps accepting state after the background worker restarts", async () => {
   installRuntime();
+  await seedLegacyVault();
   const firstWorker = await import("../src/background/messages");
   const { createChromeStayKeyClient } = await import("../src/shared/stay-key-client");
   const stopFirst = firstWorker.registerVaultMessages();
   const client = createChromeStayKeyClient();
   await client.hydrate();
-  await client.createVault({
-    pin: "123456",
-    recoveryQuestion: "First pet",
-    recoveryAnswer: "Mochi the cat",
-  });
+  await client.unlockWithPin("123456");
   stopFirst();
 
   vi.resetModules();
@@ -248,6 +261,75 @@ it("keeps accepting state after the background worker restarts", async () => {
   } finally {
     stopObserving();
     stopSecond();
+  }
+});
+
+it("keeps an unpaired extension in the connection wizard instead of creating a local vault", async () => {
+  installRuntime();
+  const { registerVaultMessages } = await import("../src/background/messages");
+  const { createChromeStayKeyClient } = await import("../src/shared/stay-key-client");
+  const unsubscribe = registerVaultMessages();
+  try {
+    const client = createChromeStayKeyClient();
+    await client.hydrate();
+    expect(client.getSnapshot()).toMatchObject({
+      hydrated: true,
+      hasVault: false,
+      unlocked: false,
+      sync: { status: "unpaired" },
+    });
+    await expect(client.createVault(ONBOARDING)).rejects.toThrow("Desktop");
+    expect(client.getSnapshot()).toMatchObject({ hasVault: false, unlocked: false });
+  } finally {
+    unsubscribe();
+  }
+});
+
+it("pairs through the background and restores the connection after a worker restart", async () => {
+  installRuntime();
+  const service = await startTestService();
+  const { createDesktopConnection } = await import("../src/shared/sync/desktop-connection");
+  const { readDesktopCredential, writeDesktopCredential } =
+    await import("../src/shared/sync/desktop-credential");
+  const { registerVaultMessages } = await import("../src/background/messages");
+  const { createChromeStayKeyClient } = await import("../src/shared/stay-key-client");
+
+  function connection() {
+    return createDesktopConnection({
+      readCredential: readDesktopCredential,
+      writeCredential: writeDesktopCredential,
+      serviceUrl: service.url,
+    });
+  }
+
+  const first = connection();
+  const stopFirst = registerVaultMessages({ connection: first });
+  try {
+    const client = createChromeStayKeyClient();
+    await client.hydrate();
+    expect(client.getSnapshot().sync.status).toBe("unpaired");
+
+    await expect(client.pairDesktop?.(" ABCd-2345 ")).resolves.toEqual({ ok: true });
+    expect(service.pairings).toEqual(["ABCD2345"]);
+    await vi.waitFor(() => expect(client.getSnapshot().sync.status).toBe("connected"));
+  } finally {
+    stopFirst();
+    first.stop();
+  }
+
+  vi.resetModules();
+  const secondWorker = await import("../src/background/messages");
+  const restarted = connection();
+  const stopSecond = secondWorker.registerVaultMessages({ connection: restarted });
+  try {
+    const reopenedSidePanel = createChromeStayKeyClient();
+    await reopenedSidePanel.hydrate();
+    await vi.waitFor(() => expect(reopenedSidePanel.getSnapshot().sync.status).toBe("connected"));
+    expect(service.pairings).toHaveLength(1);
+    expect(service.tokens).toEqual(["token-1", "token-1"]);
+  } finally {
+    stopSecond();
+    restarted.stop();
   }
 });
 
@@ -277,10 +359,6 @@ it("rejects malformed runtime requests without exposing internals", async () => 
   }
 });
 
-afterEach(() => {
-  vi.unstubAllGlobals();
-});
-
 it("hydrates the observable client state through the runtime message seam", async () => {
   installRuntime();
   const { registerVaultMessages } = await import("../src/background/messages");
@@ -296,7 +374,7 @@ it("hydrates the observable client state through the runtime message seam", asyn
       hasVault: false,
       unlocked: false,
       entries: [],
-      sync: { status: "local-only" },
+      sync: { status: "unpaired" },
       appInfo: { version: "0.2.0" },
     });
     expect(states).toContain(true);

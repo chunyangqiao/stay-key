@@ -2,6 +2,7 @@ import * as React from "react";
 import { Navigate, Route, Routes } from "react-router";
 
 import { panelPaths, regionHomePath, sessionRegion, type SessionRegion } from "./paths";
+import { ConnectDesktopScreen } from "./screens/connect-desktop-screen";
 import { HomeScreen } from "./screens/home-screen";
 import { RecoverScreen } from "./screens/recover-screen";
 import { RecoveryQuestionScreen } from "./screens/recovery-question-screen";
@@ -18,9 +19,10 @@ import { WelcomeScreen } from "./screens/welcome-screen";
 import { useStayKeyState } from "./state";
 
 function RegionScreen({ region, children }: { region: SessionRegion; children: React.ReactNode }) {
+  const sync = useStayKeyState((state) => state.sync.status);
   const hasVault = useStayKeyState((state) => state.hasVault);
   const unlocked = useStayKeyState((state) => state.unlocked);
-  const actual = sessionRegion(hasVault, unlocked);
+  const actual = sessionRegion(sync, hasVault, unlocked);
   if (actual !== region) {
     return <Navigate to={regionHomePath(actual)} replace />;
   }
@@ -28,9 +30,10 @@ function RegionScreen({ region, children }: { region: SessionRegion; children: R
 }
 
 function RegionFallback() {
+  const sync = useStayKeyState((state) => state.sync.status);
   const hasVault = useStayKeyState((state) => state.hasVault);
   const unlocked = useStayKeyState((state) => state.unlocked);
-  return <Navigate to={regionHomePath(sessionRegion(hasVault, unlocked))} replace />;
+  return <Navigate to={regionHomePath(sessionRegion(sync, hasVault, unlocked))} replace />;
 }
 
 function gated(region: SessionRegion, element: React.ReactElement) {
@@ -40,6 +43,7 @@ function gated(region: SessionRegion, element: React.ReactElement) {
 export function PanelRoutes() {
   return (
     <Routes>
+      <Route path={panelPaths.connect} element={gated("connect", <ConnectDesktopScreen />)} />
       <Route path={panelPaths.welcome} element={gated("setup", <WelcomeScreen />)} />
       <Route path={panelPaths.setupPin} element={gated("setup", <SetupPinScreen />)} />
       <Route path={panelPaths.setupRecovery} element={gated("setup", <RecoveryQuestionScreen />)} />

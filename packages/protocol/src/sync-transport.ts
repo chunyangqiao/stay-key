@@ -1,3 +1,7 @@
+import { z } from "zod";
+
+import { authRevisionSchema, syncRevisionSchema } from "./sync-revision";
+
 import type { SYNC_PROTOCOL_VERSION } from "./sync-envelope";
 
 export const SYNC_SERVICE_HOST = "127.0.0.1";
@@ -16,8 +20,17 @@ export type SyncServiceHealth = {
   protocolVersion: typeof SYNC_PROTOCOL_VERSION;
 };
 
-export type SyncEvent = {
-  type: "ready" | "envelope-updated";
-  syncRevision: number;
-  authRevision: number;
-};
+export const syncEventSchema = z
+  .object({
+    type: z.enum(["ready", "envelope-updated"]),
+    syncRevision: syncRevisionSchema,
+    authRevision: authRevisionSchema,
+  })
+  .strict();
+
+export type SyncEvent = z.infer<typeof syncEventSchema>;
+
+export function parseSyncEvent(value: unknown): SyncEvent | undefined {
+  const result = syncEventSchema.safeParse(value);
+  return result.success ? result.data : undefined;
+}

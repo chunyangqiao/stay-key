@@ -44,8 +44,8 @@ function AppPathWatcher({ onChange }: { onChange: (path: string) => void }) {
 
 function HydratedApp({ onAppPathChange }: { onAppPathChange?: (path: string) => void }) {
   const client = useStayKeyClient();
-  const { hydrated, hasVault, unlocked } = useStayKeyState();
-  const region = sessionRegion(hasVault, unlocked);
+  const { hydrated, hasVault, unlocked, sync } = useStayKeyState();
+  const region = sessionRegion(sync.status, hasVault, unlocked);
   const entryPath = React.useMemo(
     () => (hydrated ? entryPathForRegion(region) : undefined),
     [hydrated, region],
