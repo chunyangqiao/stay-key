@@ -28,7 +28,7 @@ Stay Key is a pnpm workspace (`apps/*`, `packages/*`). The root `stay-key` packa
 
 - `packages/core` (`@stay-key/core`) holds the platform-independent vault v1 schema, crypto, and `createVaultService(storage)`. It must not import Chrome, DOM, or Electron APIs; clients inject a `VaultStorage` adapter. Its tests run in Node.
 - `packages/ui` (`@stay-key/ui`) holds the platform-neutral `StayKeyClient` contract and shared business pages. It must not import Chrome, Electron, or platform global APIs; hosts inject a client implementation. Its tests run in jsdom.
-- `packages/protocol` (`@stay-key/protocol`) holds the versioned sync envelope schema and runtime protocol-error model shared by the Desktop service and the Extension client. It must not import Chrome, DOM, or Electron APIs; its tests run in Node.
+- `packages/protocol` (`@stay-key/protocol`) holds the versioned sync envelope schema, the runtime protocol-error model, and the transport contract shared by the Desktop service and the Extension client. It must not import Chrome, DOM, or Electron APIs; its tests run in Node.
 - `packages/assets` (`@stay-key/assets`) holds the single copy of shared brand and static source assets (icons). It contains no code and no platform URLs; hosts copy or bundle the files at build time and inject runtime URLs into `ui` through `appInfo`.
 - `apps/extension` (`@stay-key/extension`) is the Manifest V3 Chrome extension. Paths below are relative to it.
   - `src/sidepanel` is the side panel for managing vault entries.
@@ -36,7 +36,7 @@ Stay Key is a pnpm workspace (`apps/*`, `packages/*`). The root `stay-key` packa
   - `src/shared` holds modules used by more than one context, including the Chrome storage adapter that binds `@stay-key/core` (`src/shared/vault`).
   - `tests/` holds every Vitest file. Name a file `*.test.ts` and import the module under test with a relative path into `src/`.
 - `apps/desktop` (`@stay-key/desktop`) is the Electron Forge Vite app. Paths below are relative to it.
-  - `src/main` owns the window, tray lifecycle, and the request host behind `ipcMain`.
+  - `src/main` owns the window, tray lifecycle, the request host behind `ipcMain`, and the loopback sync service.
   - `src/preload` exposes only the narrow `stayKey` bridge; the renderer runs sandboxed with `contextIsolation` and no Node integration.
   - `src/renderer` mounts the shared UI and implements `StayKeyClient` over that bridge.
   - `src/shared` holds the request/response contract that main, preload, and renderer all import. It must not import Electron or Node APIs.

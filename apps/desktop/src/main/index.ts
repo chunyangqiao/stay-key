@@ -1,13 +1,16 @@
 import path from "node:path";
 
+import { SYNC_SERVICE_PORT } from "@stay-key/protocol";
 import { app, clipboard, dialog, ipcMain, powerMonitor, shell } from "electron";
 
 import { createAppLifecycle } from "./lifecycle";
 import { createClientHost } from "./client-host";
 import { createSecretClipboard } from "./clipboard";
+import { createFileEnvelopeStorage } from "./envelope-storage";
 import { createPreferencesStorage } from "./preferences-storage";
 import { createMainWindow } from "./window";
 import { createMemorySessionStorage } from "./session-storage";
+import { startSyncService } from "./sync-service";
 import { createTray } from "./tray";
 import { createFileVaultStorage } from "./vault-storage";
 import { resolveAssetUrls } from "./assets";
@@ -62,6 +65,14 @@ async function start(): Promise<void> {
     writeText: (value) => clipboard.writeText(value),
     readText: () => clipboard.readText(),
   });
+  const vaultStorage = createFileVaultStorage(path.join(userDataDir, "vault.json"));
+  const syncService = await startSyncService({
+    storage: createFileEnvelopeStorage(vaultStorage, path.join(userDataDir, "sync-state.json")),
+    port: SYNC_SERVICE_PORT,
+  }).catch((error: unknown) => {
+    console.error("无法启动本地同步服务。", error);
+    return undefined;
+  });
   const host = createClientHost({
     getAppInfo: appInfo,
     openExternalUrl: (url) => shell.openExternal(url),
@@ -83,7 +94,7 @@ async function start(): Promise<void> {
       return canceled ? undefined : filePath;
     },
     userDataDir,
-    vaultStorage: createFileVaultStorage(path.join(userDataDir, "vault.json")),
+    vaultStorage,
     sessionStorage: createMemorySessionStorage(),
     preferences,
   });
@@ -118,6 +129,7 @@ async function start(): Promise<void> {
     lifecycle.beginQuit();
     clearInterval(idleTimer);
     tray.destroy();
+    void syncService?.stop();
   });
   // Subscribing opts out of Electron's default quit, so the tray keeps the process alive.
   app.on("window-all-closed", () => undefined);

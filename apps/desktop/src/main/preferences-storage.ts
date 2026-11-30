@@ -1,8 +1,8 @@
-import { mkdir, open, readFile, rename, rm } from "node:fs/promises";
-import path from "node:path";
+import { readFile } from "node:fs/promises";
 
 import { z } from "zod";
 
+import { writeFileAtomic } from "./atomic-file";
 import { createSerialQueue } from "./serial-queue";
 
 const windowBoundsSchema = z.object({
@@ -33,7 +33,6 @@ export type PreferencesStorage = {
 };
 
 export function createPreferencesStorage(filePath: string): PreferencesStorage {
-  const tempPath = `${filePath}.tmp`;
   const serialize = createSerialQueue();
 
   async function load(): Promise<DesktopPreferences> {
@@ -54,29 +53,12 @@ export function createPreferencesStorage(filePath: string): PreferencesStorage {
     return preferences.success ? preferences.data : { ...DEFAULT_DESKTOP_PREFERENCES };
   }
 
-  async function replace(preferences: DesktopPreferences): Promise<void> {
-    try {
-      await mkdir(path.dirname(filePath), { recursive: true });
-      const handle = await open(tempPath, "w", 0o600);
-      try {
-        await handle.writeFile(JSON.stringify(preferences), "utf8");
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      await rename(tempPath, filePath);
-    } catch (error) {
-      await rm(tempPath, { force: true });
-      throw error;
-    }
-  }
-
   return {
     read: load,
     update(patch) {
       return serialize(async () => {
         const next = { ...(await load()), ...patch };
-        await replace(next);
+        await writeFileAtomic(filePath, JSON.stringify(next));
         return next;
       });
     },
