@@ -1,11 +1,10 @@
+import { parseEntryFile, planImport, type EntryFileIssue, type ImportPlan } from "@stay-key/core";
 import * as React from "react";
-
 import { toast } from "sonner";
 
-import { parseEntryFile, planImport, type EntryFileIssue, type ImportPlan } from "@stay-key/core";
-import { useStayKeyClient, useStayKeyState } from "../state";
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { SectionLabel } from "../components/screen";
+import { useStayKeyClient, useStayKeyState } from "../state";
 import { SettingsActionRow, SettingsGroup } from "./settings-shell";
 
 function isCancelled(error: unknown): boolean {

@@ -4,14 +4,15 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { StayKeyApp } from "@stay-key/ui";
+import { clearStagedAppPath } from "@stay-key/ui/paths";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { StayKeyApp } from "@stay-key/ui";
-import { clearStagedAppPath } from "@stay-key/ui/paths";
 import { createClientHost } from "@/main/client-host";
 import { createLastPagePreference } from "@/renderer/last-page";
 import { createDesktopStayKeyClient } from "@/renderer/stay-key-client";
+
 import { hostPorts, loopbackBridge, onboarding } from "./helpers";
 
 import type { ClientHost } from "@/main/client-host";

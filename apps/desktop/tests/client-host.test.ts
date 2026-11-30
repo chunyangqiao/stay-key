@@ -2,9 +2,9 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { createVaultService } from "@stay-key/core";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
-import { createVaultService } from "@stay-key/core";
 import { createClientHost } from "@/main/client-host";
 import { createPreferencesStorage } from "@/main/preferences-storage";
 import { createMemorySessionStorage } from "@/main/session-storage";

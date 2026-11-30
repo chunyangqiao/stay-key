@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { StayKeyApp } from "../src/stay-key-app";
 import { clearStagedAppPath } from "../src/paths";
+import { StayKeyApp } from "../src/stay-key-app";
+
 import type { StayKeyClient, StayKeyState } from "../src/client";
 
 function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {

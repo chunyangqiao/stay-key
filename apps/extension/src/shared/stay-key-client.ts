@@ -12,8 +12,8 @@ import {
   unlockOutcomeSchema,
 } from "@stay-key/ui/client-schema";
 
-import { readEntryFile, writeEntryFile } from "./entry-file-client";
 import { type ClientRequest, type ClientResult } from "./client-messages";
+import { readEntryFile, writeEntryFile } from "./entry-file-client";
 
 export function createChromeStayKeyClient(): StayKeyClient {
   const manifest = chrome.runtime.getManifest();

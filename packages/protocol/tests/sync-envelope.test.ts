@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { SYNC_PROTOCOL_VERSION, parseSyncEnvelope } from "../src";
 
-import type { PersistedVault } from "@stay-key/core";
 import type { SyncEnvelope } from "../src";
+import type { PersistedVault } from "@stay-key/core";
 
 const vault: PersistedVault = {
   version: 1,

@@ -15,8 +15,6 @@ import { panelPaths } from "@stay-key/ui/paths";
 import { clipboardClearOptionsMs, idleLockOptionsMs } from "@stay-key/ui/settings-options";
 import { z } from "zod";
 
-import { saveDesktopEntryFile } from "./entry-file";
-import { createSerialQueue } from "./serial-queue";
 import {
   CLIENT_MESSAGE_CHANNEL,
   type ClientEvent,
@@ -25,6 +23,10 @@ import {
   type ClientResult,
 } from "@/shared/client-messages";
 
+import { saveDesktopEntryFile } from "./entry-file";
+import { createSerialQueue } from "./serial-queue";
+
+import type { DesktopPreferences, PreferencesStorage } from "./preferences-storage";
 import type {
   PersistedVault,
   VaultPayload,
@@ -33,7 +35,6 @@ import type {
   VaultStorage,
 } from "@stay-key/core";
 import type { LockReason, StayKeyAppInfo, StayKeyState } from "@stay-key/ui/client";
-import type { DesktopPreferences, PreferencesStorage } from "./preferences-storage";
 
 const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("hydrate") }),

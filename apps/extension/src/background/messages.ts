@@ -8,17 +8,6 @@ import {
 } from "@stay-key/core";
 import { z } from "zod";
 
-import {
-  chromeVaultSession,
-  watchChromeSessionRemoval,
-} from "@/shared/session/session-persistence";
-import {
-  resetSessionPin,
-  saveSessionPayload,
-  updateSessionRecoveryCredentials,
-  updateSessionSettings,
-} from "@/shared/session/session-operations";
-import { createVault, unlockWithPin, unlockWithRecoveryAnswer } from "@/shared/vault/vault";
 import { readActiveTabHost } from "@/shared/chrome/active-tab";
 import { copySecret } from "@/shared/chrome/clipboard";
 import {
@@ -33,6 +22,17 @@ import {
   type ClientResponse,
   type ClientResult,
 } from "@/shared/client-messages";
+import {
+  resetSessionPin,
+  saveSessionPayload,
+  updateSessionRecoveryCredentials,
+  updateSessionSettings,
+} from "@/shared/session/session-operations";
+import {
+  chromeVaultSession,
+  watchChromeSessionRemoval,
+} from "@/shared/session/session-persistence";
+import { createVault, unlockWithPin, unlockWithRecoveryAnswer } from "@/shared/vault/vault";
 
 import type { LockReason, StayKeyAppInfo, StayKeyState } from "@stay-key/ui/client";
 

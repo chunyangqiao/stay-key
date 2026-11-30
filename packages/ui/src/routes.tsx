@@ -1,11 +1,8 @@
 import * as React from "react";
-
 import { Navigate, Route, Routes } from "react-router";
 
-import { useStayKeyState } from "./state";
 import { panelPaths, regionHomePath, sessionRegion, type SessionRegion } from "./paths";
 import { HomeScreen } from "./screens/home-screen";
-import { SetupPinScreen } from "./screens/setup-pin-screen";
 import { RecoverScreen } from "./screens/recover-screen";
 import { RecoveryQuestionScreen } from "./screens/recovery-question-screen";
 import { ResetPinScreen } from "./screens/reset-pin-screen";
@@ -14,8 +11,10 @@ import { SettingsClipboardScreen } from "./screens/settings-clipboard-screen";
 import { SettingsHubScreen } from "./screens/settings-hub-screen";
 import { SettingsRecoveryScreen } from "./screens/settings-recovery-screen";
 import { SettingsSecurityScreen } from "./screens/settings-security-screen";
+import { SetupPinScreen } from "./screens/setup-pin-screen";
 import { UnlockScreen } from "./screens/unlock-screen";
 import { WelcomeScreen } from "./screens/welcome-screen";
+import { useStayKeyState } from "./state";
 
 function RegionScreen({ region, children }: { region: SessionRegion; children: React.ReactNode }) {
   const hasVault = useStayKeyState((state) => state.hasVault);

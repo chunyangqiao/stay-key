@@ -8,13 +8,13 @@ import { z } from "zod";
 
 import { authRevisionSchema, syncRevisionSchema } from "./sync-revision";
 
-import type { PersistedVault } from "@stay-key/core";
 import type {
   InvalidEnvelopeError,
   ProtocolIncompatibleError,
   SyncEnvelopeIssue,
   VaultVersionIncompatibleError,
 } from "./sync-error";
+import type { PersistedVault } from "@stay-key/core";
 
 export const SYNC_PROTOCOL_VERSION = 1;
 

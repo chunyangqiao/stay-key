@@ -1,7 +1,6 @@
-import * as React from "react";
-
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "cn";
+import * as React from "react";
 
 const alertVariants = cva(
   "group/alert relative grid w-full gap-1 rounded-lg px-3 py-2.5 text-left text-sm has-data-[slot=alert-action]:pr-12",

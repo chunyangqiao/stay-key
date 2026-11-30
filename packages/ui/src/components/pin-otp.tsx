@@ -1,7 +1,7 @@
+import { PIN_LENGTH, sanitizePinInput } from "@stay-key/core";
 import * as React from "react";
 
 import { cn } from "../utils";
-import { PIN_LENGTH, sanitizePinInput } from "@stay-key/core";
 
 export type PinOtpProps = {
   id?: string;

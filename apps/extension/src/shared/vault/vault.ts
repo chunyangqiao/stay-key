@@ -1,7 +1,7 @@
 import { createVaultService } from "@stay-key/core";
 
-import { chromeVaultStorage } from "./vault-storage";
 import { chromeSessionStorage } from "../session/session-persistence";
+import { chromeVaultStorage } from "./vault-storage";
 
 export { loadVaultPayload } from "@stay-key/core";
 export type { UnlockResult } from "@stay-key/core";

@@ -1,14 +1,13 @@
+import { isValidPin } from "@stay-key/core";
 import * as React from "react";
-
 import { useNavigate } from "react-router";
 
-import { Button } from "../components/ui/button";
-import { isValidPin } from "@stay-key/core";
-import { setPendingPin } from "../onboarding/onboarding-draft";
 import { BrandHeader } from "../components/app-header";
-import { panelPaths } from "../paths";
 import { PinOtp } from "../components/pin-otp";
 import { Screen, ScreenBody } from "../components/screen";
+import { Button } from "../components/ui/button";
+import { setPendingPin } from "../onboarding/onboarding-draft";
+import { panelPaths } from "../paths";
 
 export function SetupPinScreen() {
   const navigate = useNavigate();
