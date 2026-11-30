@@ -32,9 +32,11 @@ import {
   chromeVaultSession,
   watchChromeSessionRemoval,
 } from "@/shared/session/session-persistence";
+import { chromeDesktopConnection } from "@/shared/sync/chrome-desktop-connection";
 import { createVault, unlockWithPin, unlockWithRecoveryAnswer } from "@/shared/vault/vault";
 
-import type { LockReason, StayKeyAppInfo, StayKeyState } from "@stay-key/ui/client";
+import type { DesktopConnection } from "@/shared/sync/desktop-connection";
+import type { LockReason, StayKeyAppInfo, StayKeyState, SyncStatus } from "@stay-key/ui/client";
 
 const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("hydrate") }),
@@ -60,6 +62,7 @@ const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("reset-pin"), pin: z.string() }),
   z.object({ type: z.literal("update-recovery"), question: z.string(), answer: z.string() }),
   z.object({ type: z.literal("is-authorized"), sessionId: z.string() }),
+  z.object({ type: z.literal("pair-desktop"), code: z.string() }),
   z.object({ type: z.literal("copy-text"), value: z.string() }),
   z.object({ type: z.literal("get-active-host") }),
   z.object({ type: z.literal("get-app-info") }),
@@ -70,6 +73,7 @@ const requestSchema = z.discriminatedUnion("type", [
 
 let activeHost: string | undefined;
 let lockReason: LockReason | undefined;
+let activeConnection: DesktopConnection = chromeDesktopConnection;
 const REVISION_KEY = "stay-key.client-revision";
 let revision = 0;
 let revisionQueue = Promise.resolve();
@@ -112,6 +116,14 @@ function appInfo(): StayKeyAppInfo {
   };
 }
 
+function syncStatus(): SyncStatus {
+  const { status } = activeConnection.getState();
+  if (status === "unpaired" && chromeVaultSession.getState().hasVault) {
+    return "local-only";
+  }
+  return status;
+}
+
 function snapshot(): StayKeyState {
   const state = chromeVaultSession.getState();
   return {
@@ -132,7 +144,7 @@ function snapshot(): StayKeyState {
     recoveryQuestion: state.vault?.recoveryQuestion,
     pinCooldownUntil: state.vault?.masterCooldownUntil,
     recoveryCooldownUntil: state.vault?.recoveryCooldownUntil,
-    sync: { status: "local-only" },
+    sync: { status: syncStatus() },
     appInfo: appInfo(),
   };
 }
@@ -189,6 +201,7 @@ const revisionedRequests = new Set<ClientRequest["type"]>([
   "reset-pin",
   "update-recovery",
   "get-active-host",
+  "pair-desktop",
 ]);
 
 async function handle(request: ClientRequest): Promise<ClientResult> {
@@ -200,6 +213,9 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
       await chromeVaultSession.hydrate();
       return undefined;
     case "create-vault": {
+      if (syncStatus() !== "local-only") {
+        throw new Error("请先在 Desktop 中生成配对码，并在此扩展完成连接。");
+      }
       lockReason = undefined;
       const stamp = chromeVaultSession.stamp();
       const { dek, vault } = await createVault(request.input);
@@ -251,6 +267,8 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
       const state = chromeVaultSession.getState();
       return state.unlocked && state.sessionId === request.sessionId;
     }
+    case "pair-desktop":
+      return activeConnection.pair(request.code);
     case "copy-text": {
       const copied = await chromeVaultSession.runUnlocked(
         chromeVaultSession.stamp(),
@@ -279,10 +297,15 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
   }
 }
 
-export function registerVaultMessages(): () => void {
+export function registerVaultMessages(
+  options: { connection?: DesktopConnection } = {},
+): () => void {
+  const connection = options.connection ?? chromeDesktopConnection;
+  activeConnection = connection;
   const initialized = enqueue(async () => {
     await revisionReady;
     await allocateRevision();
+    await connection.init();
     await chromeVaultSession.hydrate();
   });
   void initialized.catch((error: unknown) => {
@@ -313,6 +336,11 @@ export function registerVaultMessages(): () => void {
     return true;
   };
   const unsubscribe = chromeVaultSession.subscribe(broadcast);
+  const stopConnection = connection.subscribe(() => {
+    void allocateRevision()
+      .then(() => broadcast())
+      .catch(() => undefined);
+  });
   const stopWatchingRemoval = watchChromeSessionRemoval((unlockedAt) => {
     void enqueue(async () => {
       await allocateRevision();
@@ -322,7 +350,11 @@ export function registerVaultMessages(): () => void {
   chrome.runtime.onMessage.addListener(listener);
   return () => {
     unsubscribe();
+    stopConnection();
     stopWatchingRemoval();
     chrome.runtime.onMessage.removeListener(listener);
+    if (activeConnection === connection) {
+      activeConnection = chromeDesktopConnection;
+    }
   };
 }

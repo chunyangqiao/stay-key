@@ -1,4 +1,5 @@
 import { watchChromeSystemLock } from "@/shared/session/session-persistence";
+import { chromeDesktopConnection } from "@/shared/sync/chrome-desktop-connection";
 
 import { checkVaultIdleLock, lockVault, registerVaultMessages } from "./messages";
 
@@ -23,6 +24,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     return;
   }
   void checkVaultIdleLock().catch(reportLockFailure);
+  void chromeDesktopConnection.ensureConnected();
 });
 
 watchChromeSystemLock(() => {

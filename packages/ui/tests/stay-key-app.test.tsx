@@ -69,6 +69,13 @@ function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
     }),
     resetPin: vi.fn(async () => true),
     updateRecoveryCredentials: vi.fn(async () => true),
+    pairDesktop: vi.fn<NonNullable<StayKeyClient["pairDesktop"]>>(async (code) => {
+      if (code.replace(/[\s-]/g, "").toUpperCase() !== "ABCD2345") {
+        return { ok: false, error: "invalid-code" };
+      }
+      update({ sync: { status: "connected" } });
+      return { ok: true };
+    }),
     isAuthorized: vi.fn(async (sessionId) => state.unlocked && state.sessionId === sessionId),
     copyText: vi.fn(async () => undefined),
     getActiveHost: vi.fn(async () => undefined),
@@ -131,6 +138,49 @@ it("completes onboarding through the injected client", async () => {
     recoveryQuestion: "First pet",
     recoveryAnswer: "Mochi the cat",
   });
+});
+
+it("routes an unpaired synced client to the Desktop connection wizard", async () => {
+  const client = fakeClient({ hasVault: false, sync: { status: "unpaired" } });
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByRole("heading", { name: "连接 Desktop" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "开始设置" })).toBeNull();
+});
+
+it("pairs with Desktop through the injected client and shows success", async () => {
+  const client = fakeClient({ hasVault: false, sync: { status: "unpaired" } });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.change(await screen.findByLabelText("配对码"), {
+    target: { value: "abcd-2345" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "连接 Desktop" }));
+
+  await waitFor(() => expect(client.pairDesktop).toHaveBeenCalledWith("abcd-2345"));
+  expect(await screen.findByText(/配对成功/)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "已连接 Desktop" })).toBeTruthy();
+});
+
+it("shows the background connection status when a paired client disconnects", async () => {
+  const client = fakeClient({ hasVault: false, sync: { status: "disconnected" } });
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByRole("heading", { name: "与 Desktop 的连接已断开" })).toBeTruthy();
+  expect(screen.getByText(/自动重连/)).toBeTruthy();
+});
+
+it("shows an explicit pairing error and keeps the wizard available", async () => {
+  const client = fakeClient({ hasVault: false, sync: { status: "unpaired" } });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.change(await screen.findByLabelText("配对码"), {
+    target: { value: "ABCD9999" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "连接 Desktop" }));
+
+  expect(await screen.findByText("配对码不正确，请检查后重试。")).toBeTruthy();
+  expect(screen.getByLabelText("配对码")).toBeTruthy();
 });
 
 it("saves an entry through the injected client", async () => {

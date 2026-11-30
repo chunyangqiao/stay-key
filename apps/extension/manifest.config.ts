@@ -57,6 +57,7 @@ export default defineManifest({
     type: "module",
   },
   permissions: ["sidePanel", "storage", "alarms", "tabs", "idle"],
+  host_permissions: ["http://127.0.0.1/*"],
   commands: {
     _execute_action: {
       suggested_key: {
