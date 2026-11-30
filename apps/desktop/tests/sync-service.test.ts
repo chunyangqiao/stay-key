@@ -12,10 +12,13 @@ import {
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { WebSocket } from "ws";
 
+import { writeFileAtomic } from "@/main/atomic-file";
 import { createFileClientCredentialStore } from "@/main/client-credentials";
 import { createClientHost } from "@/main/client-host";
 import { createFileEnvelopeStorage } from "@/main/envelope-storage";
+import { createMigrationManager } from "@/main/migration";
 import { createPairingManager } from "@/main/pairing";
+import { createSerialQueue } from "@/main/serial-queue";
 import { startSyncService } from "@/main/sync-service";
 import { createFileVaultStorage } from "@/main/vault-storage";
 
@@ -98,13 +101,25 @@ async function start(): Promise<SyncService> {
   }
   token = redeemed.client.token;
 
+  const serialize = createSerialQueue();
+  const storage = createFileEnvelopeStorage(
+    createFileVaultStorage(vaultPath),
+    path.join(userDataDir, "sync-state.json"),
+  );
   return startSyncService({
-    storage: createFileEnvelopeStorage(
-      createFileVaultStorage(vaultPath),
-      path.join(userDataDir, "sync-state.json"),
-    ),
+    storage,
     credentials,
     pairing,
+    migrations: createMigrationManager({
+      storage,
+      serialize,
+      retainVault: (vault) =>
+        writeFileAtomic(
+          path.join(userDataDir, "vault.before-migration.json"),
+          JSON.stringify(vault),
+        ),
+    }),
+    serialize,
     port: 0,
   });
 }
@@ -404,15 +419,27 @@ it("配对凭据文件损坏时同步服务拒绝启动，不会退化为未认�
     credentialsPath,
     createTestProtector(),
   );
+  const serialize = createSerialQueue();
+  const storage = createFileEnvelopeStorage(
+    createFileVaultStorage(vaultPath),
+    path.join(userDataDir, "sync-state.json"),
+  );
 
   await expect(
     startSyncService({
-      storage: createFileEnvelopeStorage(
-        createFileVaultStorage(vaultPath),
-        path.join(userDataDir, "sync-state.json"),
-      ),
+      storage,
       credentials,
       pairing: createPairingManager({ credentials }),
+      migrations: createMigrationManager({
+        storage,
+        serialize,
+        retainVault: (vault) =>
+          writeFileAtomic(
+            path.join(userDataDir, "vault.before-migration.json"),
+            JSON.stringify(vault),
+          ),
+      }),
+      serialize,
       port: 0,
     }),
   ).rejects.toThrow("配对凭据文件已损坏");

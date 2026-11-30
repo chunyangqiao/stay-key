@@ -76,6 +76,9 @@ function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
       update({ sync: { status: "connected" } });
       return { ok: true };
     }),
+    resolveMigration: vi.fn(async () => true),
+    refreshMigration: vi.fn(async () => undefined),
+    retryMigration: vi.fn(async () => undefined),
     isAuthorized: vi.fn(async (sessionId) => state.unlocked && state.sessionId === sessionId),
     copyText: vi.fn(async () => undefined),
     getActiveHost: vi.fn(async () => undefined),
@@ -252,4 +255,70 @@ it("reports app navigation to the host while unlocked and stays silent when lock
   fireEvent.click(screen.getByRole("button", { name: "立即锁定" }));
   expect(await screen.findByRole("heading", { name: "保险库已锁定" })).toBeTruthy();
   expect(onAppPathChange).not.toHaveBeenCalled();
+});
+
+it("opens the legacy vault migration path from settings", async () => {
+  const client = fakeClient({ unlocked: true, migration: { status: "required" } });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+  fireEvent.click(await screen.findByRole("button", { name: /迁移到 Desktop/ }));
+
+  expect(await screen.findByRole("heading", { name: "迁移现有保险库" })).toBeTruthy();
+  expect(screen.getByLabelText("配对码")).toBeTruthy();
+  expect(screen.getByText(/迁移完成前，本机保险库不会被删除/)).toBeTruthy();
+});
+
+it("waits for Desktop confirmation and polls the migration status", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    migration: { status: "pending", migrationId: "m-1" },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+  fireEvent.click(await screen.findByRole("button", { name: /迁移到 Desktop/ }));
+
+  expect(await screen.findByRole("heading", { name: "等待 Desktop 确认" })).toBeTruthy();
+  await waitFor(() => expect(client.refreshMigration).toHaveBeenCalled());
+  expect(screen.getByRole("button", { name: "重新检查" })).toBeTruthy();
+});
+
+it("reports a failed migration and retries without losing the local vault", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    migration: { status: "failed", reason: "unavailable" },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+  fireEvent.click(await screen.findByRole("button", { name: /迁移到 Desktop/ }));
+
+  expect(await screen.findByRole("heading", { name: "迁移未完成" })).toBeTruthy();
+  expect(screen.getByText(/本机保险库未改动/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "重新发起迁移" }));
+  await waitFor(() => expect(client.retryMigration).toHaveBeenCalledTimes(1));
+});
+
+it("lets Desktop choose the authoritative source for a pending migration", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    pairing: {
+      serviceAvailable: true,
+      credentialStorageAvailable: true,
+      clients: [{ clientId: "client-1", clientName: "工作资料", pairedAt: 1_000 }],
+    },
+    migration: { status: "pending", migrationId: "m-1", clientName: "工作资料" },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+  fireEvent.click(await screen.findByRole("button", { name: /已连接的设备/ }));
+
+  expect(await screen.findByText(/请求迁移保险库/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "使用扩展保险库" })).toBeTruthy();
+  expect(screen.getByText(/未选中的加密副本会保留用于回退/)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "保留 Desktop 保险库" }));
+  await waitFor(() => expect(client.resolveMigration).toHaveBeenCalledWith("keep-desktop"));
 });

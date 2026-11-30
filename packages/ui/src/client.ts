@@ -7,8 +7,25 @@ import {
   type VaultSettings,
 } from "@stay-key/core";
 
+import type { MigrationSource } from "@stay-key/protocol";
+
 export type SyncStatus = "local-only" | "unpaired" | "connecting" | "connected" | "disconnected";
 export type LockReason = "user" | "idle" | "system";
+
+export const MIGRATION_FAILURE_REASONS = ["busy", "declined", "invalid", "unavailable"] as const;
+export type MigrationFailureReason = (typeof MIGRATION_FAILURE_REASONS)[number];
+export type MigrationDecision = "adopt-extension" | "keep-desktop" | "cancel";
+
+export type MigrationState =
+  | { status: "required" }
+  | {
+      status: "pending";
+      migrationId: string;
+      clientName?: string;
+      receivedAt?: number;
+    }
+  | { status: "failed"; reason: MigrationFailureReason }
+  | { status: "completed"; source: MigrationSource };
 
 export type PairDesktopResult =
   | { ok: true }
@@ -65,6 +82,7 @@ export type StayKeyState = {
   recoveryCooldownUntil?: number;
   sync: { status: SyncStatus };
   pairing?: PairingState;
+  migration?: MigrationState;
   appInfo: StayKeyAppInfo;
 };
 
@@ -123,6 +141,9 @@ export type StayKeyClient = {
   updateRecoveryCredentials(question: string, answer: string): Promise<boolean>;
   createPairingCode?(): Promise<CreatePairingCodeResult>;
   pairDesktop?(code: string): Promise<PairDesktopResult>;
+  resolveMigration?(decision: MigrationDecision): Promise<boolean>;
+  refreshMigration?(): Promise<void>;
+  retryMigration?(): Promise<void>;
   isAuthorized(sessionId: string): Promise<boolean>;
   copyText(value: string): Promise<void>;
   getActiveHost(): Promise<string | undefined>;

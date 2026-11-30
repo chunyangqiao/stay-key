@@ -15,4 +15,5 @@ export * from "./entry-file-save";
 export * from "./vault-service";
 export * from "./vault-schemas";
 export * from "./vault-session";
+export * from "./vault-integrity";
 export * from "./vault-types";

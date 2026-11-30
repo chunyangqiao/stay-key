@@ -26,6 +26,7 @@ import {
 import { saveDesktopEntryFile } from "./entry-file";
 import { createSerialQueue } from "./serial-queue";
 
+import type { MigrationManager } from "./migration";
 import type { PairingManager } from "./pairing";
 import type { DesktopPreferences, PreferencesStorage } from "./preferences-storage";
 import type {
@@ -61,6 +62,10 @@ const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("reset-pin"), pin: z.string() }),
   z.object({ type: z.literal("update-recovery"), question: z.string(), answer: z.string() }),
   z.object({ type: z.literal("create-pairing-code") }),
+  z.object({
+    type: z.literal("resolve-migration"),
+    decision: z.enum(["adopt-extension", "keep-desktop", "cancel"]),
+  }),
   z.object({ type: z.literal("is-authorized"), sessionId: z.string() }),
   z.object({ type: z.literal("read-entry-file"), sessionId: z.string() }),
   z.object({ type: z.literal("write-entry-file"), sessionId: z.string() }),
@@ -108,6 +113,7 @@ export type ClientHostPorts = {
   sessionStorage: VaultSessionStorage;
   preferences: PreferencesStorage;
   pairing?: PairingManager;
+  migrations?: MigrationManager;
   now?(): number;
 };
 
@@ -158,8 +164,21 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
       recoveryCooldownUntil: state.vault?.recoveryCooldownUntil,
       sync: { status: "local-only" },
       pairing: ports.pairing?.snapshot(),
+      migration: pendingMigration(),
       appInfo: ports.getAppInfo(),
     };
+  }
+
+  function pendingMigration(): StayKeyState["migration"] {
+    const pending = ports.migrations?.snapshot();
+    return pending === undefined
+      ? undefined
+      : {
+          status: "pending",
+          migrationId: pending.migrationId,
+          clientName: pending.clientName,
+          receivedAt: pending.receivedAt,
+        };
   }
 
   function broadcast(): void {
@@ -182,6 +201,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
     broadcast();
   });
   ports.pairing?.subscribe(broadcast);
+  ports.migrations?.subscribe(broadcast);
 
   async function lockNow(reason: LockReason): Promise<void> {
     if (session.getState().unlocked) {
@@ -293,6 +313,31 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
           throw new Error("此客户端不支持配对码");
         }
         return ports.pairing.createCode();
+      }
+      case "resolve-migration": {
+        if (!session.getState().unlocked) {
+          throw new Error("请先解锁保险库");
+        }
+        if (ports.migrations === undefined) {
+          throw new Error("此客户端不支持迁移");
+        }
+        if (ports.migrations.snapshot() === undefined) {
+          throw new Error("没有待确认的迁移请求。");
+        }
+        if (request.decision === "adopt-extension") {
+          lockReason = undefined;
+          await session.lock();
+        }
+        const resolved = await ports.migrations.resolve(request.decision);
+        if (!resolved.ok) {
+          throw new Error(
+            resolved.error.code === "migration-not-found"
+              ? "没有待确认的迁移请求。"
+              : "Desktop 尚无保险库，无法将它保留为权威来源。",
+          );
+        }
+        broadcast();
+        return true;
       }
       case "open-shortcuts":
         return false;

@@ -1,0 +1,197 @@
+import { randomUUID } from "node:crypto";
+
+import { validateVaultIntegrity } from "@stay-key/core";
+import { SYNC_PROTOCOL_VERSION } from "@stay-key/protocol";
+
+import type { EnvelopeStorage } from "./envelope-storage";
+import type { PersistedVault } from "@stay-key/core";
+import type {
+  MigrationDecisionInvalidError,
+  MigrationNotFoundError,
+  MigrationSource,
+  MigrationStageError,
+  SyncEnvelope,
+  SyncMigrationStatus,
+} from "@stay-key/protocol";
+import type { MigrationDecision } from "@stay-key/ui/client";
+
+const MAX_REMEMBERED_RESULTS = 8;
+
+export type MigrationSnapshot = {
+  migrationId: string;
+  clientName: string;
+  receivedAt: number;
+};
+
+export type MigrationStageResult =
+  | { ok: true; migrationId: string }
+  | { ok: false; error: MigrationStageError };
+
+export type MigrationResolveResult =
+  | { ok: true; status: SyncMigrationStatus }
+  | { ok: false; error: MigrationNotFoundError | MigrationDecisionInvalidError };
+
+export type MigrationEvent =
+  | { type: "pending"; snapshot: MigrationSnapshot }
+  | { type: "committed"; envelope: SyncEnvelope; source: MigrationSource }
+  | { type: "cancelled" };
+
+export type MigrationManager = {
+  stage(input: {
+    clientId: string;
+    clientName: string;
+    vault: PersistedVault;
+  }): Promise<MigrationStageResult>;
+  resolve(decision: MigrationDecision): Promise<MigrationResolveResult>;
+  status(migrationId: string): SyncMigrationStatus | undefined;
+  snapshot(): MigrationSnapshot | undefined;
+  subscribe(listener: (event: MigrationEvent) => void): () => void;
+};
+
+export type MigrationManagerOptions = {
+  storage: EnvelopeStorage;
+  serialize: <T>(action: () => Promise<T>) => Promise<T>;
+  retainVault: (vault: PersistedVault, migrationId: string) => Promise<void>;
+  createId?: () => string;
+  now?: () => number;
+};
+
+type PendingMigration = MigrationSnapshot & {
+  clientId: string;
+  vault: PersistedVault;
+};
+
+export function createMigrationManager(options: MigrationManagerOptions): MigrationManager {
+  const { storage, serialize, retainVault } = options;
+  const createId = options.createId ?? randomUUID;
+  const now = options.now ?? Date.now;
+  const listeners = new Set<(event: MigrationEvent) => void>();
+  const results = new Map<string, SyncMigrationStatus>();
+  let pending: PendingMigration | undefined;
+
+  function notify(event: MigrationEvent): void {
+    for (const listener of listeners) {
+      listener(event);
+    }
+  }
+
+  function remember(migrationId: string, status: SyncMigrationStatus): void {
+    results.set(migrationId, status);
+    if (results.size > MAX_REMEMBERED_RESULTS) {
+      const oldest = results.keys().next().value;
+      if (oldest !== undefined) {
+        results.delete(oldest);
+      }
+    }
+  }
+
+  function snapshot(): MigrationSnapshot | undefined {
+    if (pending === undefined) {
+      return undefined;
+    }
+    return {
+      migrationId: pending.migrationId,
+      clientName: pending.clientName,
+      receivedAt: pending.receivedAt,
+    };
+  }
+
+  return {
+    stage(input) {
+      return serialize(async () => {
+        if (pending !== undefined && pending.clientId !== input.clientId) {
+          return { ok: false, error: { code: "migration-busy" } };
+        }
+
+        const issues = validateVaultIntegrity(input.vault);
+        if (issues.length > 0) {
+          return { ok: false, error: { code: "vault-integrity-invalid", issues } };
+        }
+
+        const migrationId = createId();
+        const receivedAt = now();
+        pending = {
+          migrationId,
+          clientId: input.clientId,
+          clientName: input.clientName,
+          receivedAt,
+          vault: input.vault,
+        };
+        notify({
+          type: "pending",
+          snapshot: { migrationId, clientName: input.clientName, receivedAt },
+        });
+        return { ok: true, migrationId };
+      });
+    },
+
+    resolve(decision) {
+      return serialize(async (): Promise<MigrationResolveResult> => {
+        if (pending === undefined) {
+          return { ok: false, error: { code: "migration-not-found" } };
+        }
+
+        const staged = pending;
+        if (decision === "cancel") {
+          pending = undefined;
+          const status: SyncMigrationStatus = { status: "cancelled" };
+          remember(staged.migrationId, status);
+          notify({ type: "cancelled" });
+          return { ok: true, status };
+        }
+
+        const current = await storage.read();
+        if (decision === "keep-desktop") {
+          if (current === undefined) {
+            return { ok: false, error: { code: "migration-decision-invalid" } };
+          }
+          pending = undefined;
+          const status: SyncMigrationStatus = {
+            status: "committed",
+            source: "desktop",
+            syncRevision: current.syncRevision,
+            authRevision: current.authRevision,
+          };
+          remember(staged.migrationId, status);
+          notify({ type: "committed", envelope: current, source: "desktop" });
+          return { ok: true, status };
+        }
+
+        if (current !== undefined) {
+          await retainVault(current.vault, staged.migrationId);
+        }
+        const envelope: SyncEnvelope = {
+          protocolVersion: SYNC_PROTOCOL_VERSION,
+          syncRevision: (current?.syncRevision ?? 0) + 1,
+          authRevision: (current?.authRevision ?? 0) + 1,
+          vault: staged.vault,
+        };
+        await storage.write(envelope);
+        pending = undefined;
+        const status: SyncMigrationStatus = {
+          status: "committed",
+          source: "extension",
+          syncRevision: envelope.syncRevision,
+          authRevision: envelope.authRevision,
+        };
+        remember(staged.migrationId, status);
+        notify({ type: "committed", envelope, source: "extension" });
+        return { ok: true, status };
+      });
+    },
+
+    status(migrationId) {
+      if (pending?.migrationId === migrationId) {
+        return { status: "pending" };
+      }
+      return results.get(migrationId);
+    },
+
+    snapshot,
+
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+}

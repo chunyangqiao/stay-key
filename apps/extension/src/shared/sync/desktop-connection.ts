@@ -1,19 +1,17 @@
 import {
-  SYNC_SERVICE_HOST,
-  SYNC_SERVICE_PATHS,
-  SYNC_SERVICE_PORT,
-  SYNC_WEBSOCKET_TOKEN_PARAM,
   normalizePairingCode,
   parsePairingError,
   parseSyncEvent,
   syncPairingResultSchema,
 } from "@stay-key/protocol";
 
+import { readJson } from "./response";
+import { DEFAULT_DESKTOP_SERVICE_URL, eventsUrl, pairingUrl } from "./service-url";
+
 import type { DesktopCredential } from "./desktop-credential";
 import type { PairDesktopResult } from "@stay-key/ui/client";
 
 const MAX_RECONNECT_DELAY_MS = 30_000;
-const DEFAULT_DESKTOP_SERVICE_URL = `http://${SYNC_SERVICE_HOST}:${String(SYNC_SERVICE_PORT)}`;
 
 export type DesktopSocket = Pick<WebSocket, "close"> & {
   onopen: ((event: Event) => void) | null;
@@ -256,29 +254,6 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       return () => listeners.delete(listener);
     },
   };
-}
-
-function serviceBase(serviceUrl: string): URL {
-  return new URL(serviceUrl.endsWith("/") ? serviceUrl : `${serviceUrl}/`);
-}
-
-function pairingUrl(serviceUrl: string): string {
-  return new URL(SYNC_SERVICE_PATHS.pairing.slice(1), serviceBase(serviceUrl)).href;
-}
-
-function eventsUrl(serviceUrl: string, token: string): string {
-  const url = new URL(SYNC_SERVICE_PATHS.events.slice(1), serviceBase(serviceUrl));
-  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.search = new URLSearchParams({ [SYNC_WEBSOCKET_TOKEN_PARAM]: token }).toString();
-  return url.href;
-}
-
-async function readJson(response: Response): Promise<unknown> {
-  try {
-    return await response.json();
-  } catch {
-    return undefined;
-  }
 }
 
 function pairingError(value: unknown): Extract<PairDesktopResult, { ok: false }>["error"] {

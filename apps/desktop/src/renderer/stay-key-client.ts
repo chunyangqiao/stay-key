@@ -124,6 +124,9 @@ export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient
       }
       return createPairingCodeResultSchema.parse(result);
     },
+    async resolveMigration(decision) {
+      return (await send<boolean>({ type: "resolve-migration", decision })) === true;
+    },
     async isAuthorized(sessionId) {
       return (await send<boolean>({ type: "is-authorized", sessionId }, false)) === true;
     },
