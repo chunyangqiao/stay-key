@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, expect, it, vi } from "vitest";
 
 import { StayKeyApp } from "../src/stay-key-app";
+import { clearStagedAppPath } from "../src/paths";
 import type { StayKeyClient, StayKeyState } from "../src/client";
 
 function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
@@ -79,7 +80,10 @@ function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
   };
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  clearStagedAppPath();
+});
 
 it("unlocks and clears protected navigation history when locked", async () => {
   const client = fakeClient();
@@ -173,4 +177,28 @@ it("routes recovery unlock to PIN reset instead of home", async () => {
   fireEvent.click(screen.getByRole("button", { name: "验证并继续" }));
 
   expect(await screen.findByRole("heading", { name: "设置新的 PIN 码" })).toBeTruthy();
+});
+
+it("reports app navigation to the host while unlocked and stays silent when locked", async () => {
+  const client = fakeClient();
+  const onAppPathChange = vi.fn();
+  render(<StayKeyApp client={client} onAppPathChange={onAppPathChange} />);
+
+  expect(await screen.findByRole("heading", { name: "保险库已锁定" })).toBeTruthy();
+  expect(onAppPathChange).not.toHaveBeenCalled();
+
+  fireEvent.paste(screen.getByLabelText("PIN 码 第 1 位"), {
+    clipboardData: { getData: () => "123456" },
+  });
+  expect(await screen.findByRole("button", { name: "设置" })).toBeTruthy();
+  await waitFor(() => expect(onAppPathChange).toHaveBeenCalledWith("/"));
+
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
+  expect(await screen.findByRole("heading", { name: "设置" })).toBeTruthy();
+  await waitFor(() => expect(onAppPathChange).toHaveBeenCalledWith("/settings"));
+
+  onAppPathChange.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "立即锁定" }));
+  expect(await screen.findByRole("heading", { name: "保险库已锁定" })).toBeTruthy();
+  expect(onAppPathChange).not.toHaveBeenCalled();
 });

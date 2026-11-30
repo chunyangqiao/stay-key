@@ -8,6 +8,8 @@
     ".": "./src/index.ts",
     "./client": "./src/client.ts",
     "./client-schema": "./src/client-schema.ts",
+    "./paths": "./src/paths.ts",
+    "./settings-options": "./src/settings-options.ts",
     "./styles.css": "./src/styles.css"
   },
   "scripts": {

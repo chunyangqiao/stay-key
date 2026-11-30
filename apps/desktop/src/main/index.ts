@@ -5,6 +5,7 @@ import { app, clipboard, ipcMain, powerMonitor, shell } from "electron";
 import { createAppLifecycle } from "./lifecycle";
 import { createClientHost } from "./client-host";
 import { createSecretClipboard } from "./clipboard";
+import { createPreferencesStorage } from "./preferences-storage";
 import { createMainWindow } from "./window";
 import { createMemorySessionStorage } from "./session-storage";
 import { createTray } from "./tray";
@@ -29,7 +30,18 @@ function appInfo(): StayKeyAppInfo {
 
 async function start(): Promise<void> {
   await app.whenReady();
-  const mainWindow = createMainWindow(path.join(__dirname, "preload.cjs"));
+  const preferences = createPreferencesStorage(
+    path.join(app.getPath("userData"), "preferences.json"),
+  );
+  const initialPreferences = await preferences.read();
+  const mainWindow = createMainWindow(path.join(__dirname, "preload.cjs"), {
+    bounds: initialPreferences.windowBounds,
+    onBoundsChange: (bounds) => {
+      void preferences
+        .update({ windowBounds: bounds })
+        .catch(() => console.error("Could not save the window bounds."));
+    },
+  });
   const lifecycle = createAppLifecycle({
     hideWindow: () => mainWindow.hide(),
     showWindow: () => {
@@ -56,6 +68,7 @@ async function start(): Promise<void> {
     copySecret: (value, clearAfterMs) => secretClipboard.copy(value, clearAfterMs),
     vaultStorage: createFileVaultStorage(path.join(app.getPath("userData"), "vault.json")),
     sessionStorage: createMemorySessionStorage(),
+    preferences,
   });
   ipcMain.handle(CLIENT_REQUEST_CHANNEL, (_event, payload: unknown) => host.handle(payload));
   host.subscribe((event) => {

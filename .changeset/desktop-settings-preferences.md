@@ -1,0 +1,5 @@
+---
+"stay-key": patch
+---
+
+Deliver Desktop security settings and client-local preferences. The idle-lock duration stays a shared vault security setting: the host accepts only the supported durations, persists them in the vault, and enforces them from the Desktop's own activity signals, so activity in another client sharing the vault never extends a Desktop session. Username masking and the current-site toggle move to a local preferences file outside the vault, survive restarts, and remain editable while locked; theme stays in renderer-local storage. Window bounds and the last visited page persist locally and restore on the next launch and unlock, with the shared UI reporting navigation through an optional host callback. Local preference writes never touch the vault's security settings, and external security updates are picked up on hydrate.

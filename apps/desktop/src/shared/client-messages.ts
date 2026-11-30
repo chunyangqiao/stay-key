@@ -30,6 +30,8 @@ export type ClientRequest =
   | { type: "copy-text"; value: string }
   | { type: "get-active-host" }
   | { type: "get-app-info" }
+  | { type: "get-last-page" }
+  | { type: "save-last-page"; path: string }
   | { type: "get-action-shortcut" }
   | { type: "open-shortcuts" }
   | { type: "open-url"; url: string };
