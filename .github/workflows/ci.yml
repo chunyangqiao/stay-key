@@ -45,5 +45,9 @@ jobs:
       - name: Test
         run: pnpm test
 
+      - name: Extension browser smoke
+        run: pnpm test:extension:browser --headless
+        timeout-minutes: 5
+
       - name: Build
         run: pnpm build
