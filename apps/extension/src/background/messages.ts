@@ -33,9 +33,11 @@ import {
   watchChromeSessionRemoval,
 } from "@/shared/session/session-persistence";
 import { chromeDesktopConnection } from "@/shared/sync/chrome-desktop-connection";
+import { chromeDesktopMigration } from "@/shared/sync/chrome-desktop-migration";
 import { createVault, unlockWithPin, unlockWithRecoveryAnswer } from "@/shared/vault/vault";
 
 import type { DesktopConnection } from "@/shared/sync/desktop-connection";
+import type { DesktopMigration } from "@/shared/sync/desktop-migration";
 import type { LockReason, StayKeyAppInfo, StayKeyState, SyncStatus } from "@stay-key/ui/client";
 
 const requestSchema = z.discriminatedUnion("type", [
@@ -63,6 +65,8 @@ const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("update-recovery"), question: z.string(), answer: z.string() }),
   z.object({ type: z.literal("is-authorized"), sessionId: z.string() }),
   z.object({ type: z.literal("pair-desktop"), code: z.string() }),
+  z.object({ type: z.literal("refresh-migration") }),
+  z.object({ type: z.literal("retry-migration") }),
   z.object({ type: z.literal("copy-text"), value: z.string() }),
   z.object({ type: z.literal("get-active-host") }),
   z.object({ type: z.literal("get-app-info") }),
@@ -74,6 +78,7 @@ const requestSchema = z.discriminatedUnion("type", [
 let activeHost: string | undefined;
 let lockReason: LockReason | undefined;
 let activeConnection: DesktopConnection = chromeDesktopConnection;
+let activeMigration: DesktopMigration = chromeDesktopMigration;
 const REVISION_KEY = "stay-key.client-revision";
 let revision = 0;
 let revisionQueue = Promise.resolve();
@@ -145,6 +150,7 @@ function snapshot(): StayKeyState {
     pinCooldownUntil: state.vault?.masterCooldownUntil,
     recoveryCooldownUntil: state.vault?.recoveryCooldownUntil,
     sync: { status: syncStatus() },
+    migration: activeMigration.getState(),
     appInfo: appInfo(),
   };
 }
@@ -202,6 +208,8 @@ const revisionedRequests = new Set<ClientRequest["type"]>([
   "update-recovery",
   "get-active-host",
   "pair-desktop",
+  "refresh-migration",
+  "retry-migration",
 ]);
 
 async function handle(request: ClientRequest): Promise<ClientResult> {
@@ -267,8 +275,19 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
       const state = chromeVaultSession.getState();
       return state.unlocked && state.sessionId === request.sessionId;
     }
-    case "pair-desktop":
-      return activeConnection.pair(request.code);
+    case "pair-desktop": {
+      const paired = await activeConnection.pair(request.code);
+      if (paired.ok) {
+        await activeMigration.start();
+      }
+      return paired;
+    }
+    case "refresh-migration":
+      await activeMigration.refresh();
+      return undefined;
+    case "retry-migration":
+      await activeMigration.retry();
+      return undefined;
     case "copy-text": {
       const copied = await chromeVaultSession.runUnlocked(
         chromeVaultSession.stamp(),
@@ -298,15 +317,18 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
 }
 
 export function registerVaultMessages(
-  options: { connection?: DesktopConnection } = {},
+  options: { connection?: DesktopConnection; migration?: DesktopMigration } = {},
 ): () => void {
   const connection = options.connection ?? chromeDesktopConnection;
+  const migration = options.migration ?? chromeDesktopMigration;
   activeConnection = connection;
+  activeMigration = migration;
   const initialized = enqueue(async () => {
     await revisionReady;
     await allocateRevision();
     await connection.init();
     await chromeVaultSession.hydrate();
+    await migration.init();
   });
   void initialized.catch((error: unknown) => {
     console.error("Could not initialize the vault message adapter.", error);
@@ -341,6 +363,11 @@ export function registerVaultMessages(
       .then(() => broadcast())
       .catch(() => undefined);
   });
+  const stopMigration = migration.subscribe(() => {
+    void allocateRevision()
+      .then(() => broadcast())
+      .catch(() => undefined);
+  });
   const stopWatchingRemoval = watchChromeSessionRemoval((unlockedAt) => {
     void enqueue(async () => {
       await allocateRevision();
@@ -351,10 +378,14 @@ export function registerVaultMessages(
   return () => {
     unsubscribe();
     stopConnection();
+    stopMigration();
     stopWatchingRemoval();
     chrome.runtime.onMessage.removeListener(listener);
     if (activeConnection === connection) {
       activeConnection = chromeDesktopConnection;
+    }
+    if (activeMigration === migration) {
+      activeMigration = chromeDesktopMigration;
     }
   };
 }

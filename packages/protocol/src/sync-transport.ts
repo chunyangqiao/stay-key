@@ -11,10 +11,15 @@ export const SYNC_SERVICE_PATHS = {
   health: "/v1/health",
   pairing: "/v1/pairing",
   envelope: "/v1/envelope",
+  migration: "/v1/migration",
   events: "/v1/events",
 } as const;
 
 export const SYNC_WEBSOCKET_TOKEN_PARAM = "token";
+
+export function syncMigrationStatusPath(migrationId: string): string {
+  return `${SYNC_SERVICE_PATHS.migration}/${encodeURIComponent(migrationId)}`;
+}
 
 export type SyncServiceHealth = {
   protocolVersion: typeof SYNC_PROTOCOL_VERSION;

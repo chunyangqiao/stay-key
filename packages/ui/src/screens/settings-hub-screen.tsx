@@ -13,12 +13,25 @@ import { useStayKeyClient, useStayKeyState } from "../state";
 import { SettingsEntryFileSection } from "./settings-entry-file";
 import { SettingsGroup, SettingsNavRow, SettingsStaticRow } from "./settings-shell";
 
-import type { StayKeyClient } from "../client";
+import type { MigrationState, StayKeyClient } from "../client";
+
+function migrationRowValue(migration: MigrationState): string {
+  switch (migration.status) {
+    case "required":
+      return "未开始";
+    case "pending":
+      return "等待确认";
+    case "failed":
+      return "未完成";
+    case "completed":
+      return "已完成";
+  }
+}
 
 export function SettingsHubScreen() {
   const navigate = useNavigate();
   const client = useStayKeyClient();
-  const { settings, appInfo, pairing } = useStayKeyState();
+  const { settings, appInfo, pairing, migration } = useStayKeyState();
   const VERSION = appInfo.version;
   const { resolvedTheme, setTheme } = useTheme();
 
@@ -78,6 +91,12 @@ export function SettingsHubScreen() {
             <SettingsNavRow
               label="已连接的设备"
               value={pairing.clients.length > 0 ? `${String(pairing.clients.length)} 台` : "未配对"}
+              onClick={() => void navigate(panelPaths.settingsPairing)}
+            />
+          ) : migration ? (
+            <SettingsNavRow
+              label="迁移到 Desktop"
+              value={migrationRowValue(migration)}
               onClick={() => void navigate(panelPaths.settingsPairing)}
             />
           ) : null}

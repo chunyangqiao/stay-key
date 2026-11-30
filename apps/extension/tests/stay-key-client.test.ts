@@ -2,6 +2,9 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { startTestService, stopTestServices } from "./desktop-service-harness";
 
+import type { DesktopMigration } from "../src/shared/sync/desktop-migration";
+import type { MigrationState } from "@stay-key/ui/client";
+
 type MessageListener = (
   message: unknown,
   sender: unknown,
@@ -379,6 +382,55 @@ it("hydrates the observable client state through the runtime message seam", asyn
     });
     expect(states).toContain(true);
     stop();
+  } finally {
+    unsubscribe();
+  }
+});
+
+it("exposes migration state and routes refresh and retry through the background", async () => {
+  installRuntime();
+  await seedLegacyVault();
+  const { registerVaultMessages } = await import("../src/background/messages");
+  const { createChromeStayKeyClient } = await import("../src/shared/stay-key-client");
+
+  const listeners = new Set<() => void>();
+  let state: MigrationState = { status: "failed", reason: "unavailable" };
+  const publish = (next: MigrationState) => {
+    state = next;
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+  const migration: DesktopMigration = {
+    init: vi.fn(async () => undefined),
+    getState: () => state,
+    start: vi.fn(async () => publish({ status: "pending", migrationId: "m-1" })),
+    refresh: vi.fn(async () => publish({ status: "completed", source: "extension" })),
+    retry: vi.fn(async () => publish({ status: "pending", migrationId: "m-2" })),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const unsubscribe = registerVaultMessages({ migration });
+  try {
+    const client = createChromeStayKeyClient();
+    await client.hydrate();
+    expect(client.getSnapshot().migration).toEqual({
+      status: "failed",
+      reason: "unavailable",
+    });
+
+    await client.refreshMigration?.();
+    expect(migration.refresh).toHaveBeenCalledTimes(1);
+    expect(client.getSnapshot().migration).toEqual({
+      status: "completed",
+      source: "extension",
+    });
+
+    await client.retryMigration?.();
+    expect(migration.retry).toHaveBeenCalledTimes(1);
+    expect(client.getSnapshot().migration).toEqual({ status: "pending", migrationId: "m-2" });
   } finally {
     unsubscribe();
   }

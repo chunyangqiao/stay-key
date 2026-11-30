@@ -5,10 +5,14 @@ import path from "node:path";
 import { createVaultService } from "@stay-key/core";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
+import { writeFileAtomic } from "@/main/atomic-file";
 import { createFileClientCredentialStore } from "@/main/client-credentials";
 import { createClientHost } from "@/main/client-host";
+import { createFileEnvelopeStorage } from "@/main/envelope-storage";
+import { createMigrationManager } from "@/main/migration";
 import { createPairingManager } from "@/main/pairing";
 import { createPreferencesStorage } from "@/main/preferences-storage";
+import { createSerialQueue } from "@/main/serial-queue";
 import { createMemorySessionStorage } from "@/main/session-storage";
 import { createFileVaultStorage } from "@/main/vault-storage";
 
@@ -608,4 +612,69 @@ it("系统凭据存储不可用时，Desktop 报告配对已停用", async () =>
     result: { ok: false, error: { code: "pairing-unavailable" } },
     state: { pairing: { credentialStorageAvailable: false } },
   });
+});
+
+it("迁移需在解锁的 Desktop 上确认，采用扩展保险库后清除当前解锁会话", async () => {
+  const { ports } = fakePorts();
+  const storage = createFileEnvelopeStorage(
+    ports.vaultStorage,
+    path.join(userDataDir, "sync-state.json"),
+  );
+  const serialize = createSerialQueue();
+  const migrations = createMigrationManager({
+    storage,
+    serialize,
+    retainVault: (vault) =>
+      writeFileAtomic(
+        path.join(userDataDir, "vault.before-migration-m-1.json"),
+        JSON.stringify(vault),
+      ),
+    createId: () => "m-1",
+  });
+  const host = createClientHost({ ...ports, migrations });
+  const created = await createVaultService(ports.vaultStorage).createVault(onboarding);
+  await migrations.stage({
+    clientId: "client-1",
+    clientName: "工作资料",
+    vault: created.vault,
+  });
+
+  const hydrated = await host.handle({ type: "hydrate" });
+  expect(hydrated).toMatchObject({
+    ok: true,
+    state: {
+      hasVault: true,
+      unlocked: false,
+      migration: {
+        status: "pending",
+        clientName: "工作资料",
+      },
+    },
+  });
+  expect(await host.handle({ type: "resolve-migration", decision: "keep-desktop" })).toEqual({
+    ok: false,
+    error: "请先解锁保险库",
+  });
+
+  await host.handle({ type: "unlock-pin", pin: "123456" });
+  expect(await host.handle({ type: "resolve-migration", decision: "keep-desktop" })).toMatchObject({
+    ok: true,
+    state: { unlocked: true, migration: undefined },
+  });
+
+  await migrations.stage({
+    clientId: "client-1",
+    clientName: "工作资料",
+    vault: created.vault,
+  });
+  expect(
+    await host.handle({ type: "resolve-migration", decision: "adopt-extension" }),
+  ).toMatchObject({
+    ok: true,
+    result: true,
+    state: { unlocked: false, migration: undefined },
+  });
+  expect(
+    JSON.parse(await readFile(path.join(userDataDir, "vault.before-migration-m-1.json"), "utf8")),
+  ).toEqual(created.vault);
 });

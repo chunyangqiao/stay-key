@@ -53,7 +53,15 @@ export type SyncEnvelopeParseResult =
   | { ok: true; envelope: SyncEnvelope }
   | { ok: false; error: SyncEnvelopeParseError };
 
-export function parseSyncEnvelope(value: unknown): SyncEnvelopeParseResult {
+export type SyncVaultParseResult =
+  | { ok: true; vault: PersistedVault }
+  | { ok: false; error: SyncEnvelopeParseError };
+
+export type SyncProtocolVersionParseResult =
+  | { ok: true; protocolVersion: typeof SYNC_PROTOCOL_VERSION; value: Record<string, unknown> }
+  | { ok: false; error: SyncEnvelopeParseError };
+
+export function parseSyncProtocolVersion(value: unknown): SyncProtocolVersionParseResult {
   if (!isRecord(value)) {
     return invalidEnvelope([{ path: "", kind: "malformed" }]);
   }
@@ -78,7 +86,50 @@ export function parseSyncEnvelope(value: unknown): SyncEnvelopeParseResult {
     };
   }
 
-  const vaultVersion = readVaultVersion(value.vault);
+  return { ok: true, protocolVersion: SYNC_PROTOCOL_VERSION, value };
+}
+
+export function parseSyncVault(value: unknown): SyncVaultParseResult {
+  const version = parseVaultVersion(value);
+  if (!version.ok) {
+    return version;
+  }
+
+  const result = syncVaultSchema.safeParse(value);
+  if (!result.success) {
+    return invalidEnvelope(
+      isRecord(value)
+        ? toEnvelopeIssues(value, result.error.issues)
+        : [{ path: "", kind: "malformed" }],
+    );
+  }
+
+  return { ok: true, vault: result.data };
+}
+
+export function parseSyncEnvelope(value: unknown): SyncEnvelopeParseResult {
+  const version = parseSyncProtocolVersion(value);
+  if (!version.ok) {
+    return version;
+  }
+
+  const vault = parseVaultVersion(version.value.vault);
+  if (!vault.ok) {
+    return vault;
+  }
+
+  const result = syncEnvelopeSchema.safeParse(value);
+  if (!result.success) {
+    return invalidEnvelope(toEnvelopeIssues(version.value, result.error.issues));
+  }
+
+  return { ok: true, envelope: result.data };
+}
+
+type VaultVersionParseResult = { ok: true } | { ok: false; error: VaultVersionIncompatibleError };
+
+function parseVaultVersion(value: unknown): VaultVersionParseResult {
+  const vaultVersion = readVaultVersion(value);
   if (vaultVersion !== undefined && vaultVersion !== PERSISTED_VAULT_VERSION) {
     return {
       ok: false,
@@ -89,22 +140,16 @@ export function parseSyncEnvelope(value: unknown): SyncEnvelopeParseResult {
       },
     };
   }
-
-  const result = syncEnvelopeSchema.safeParse(value);
-  if (!result.success) {
-    return invalidEnvelope(toIssues(value, result.error.issues));
-  }
-
-  return { ok: true, envelope: result.data };
+  return { ok: true };
 }
 
 type SchemaIssue = z.core.$ZodIssue;
 
-function invalidEnvelope(issues: SyncEnvelopeIssue[]): SyncEnvelopeParseResult {
+function invalidEnvelope(issues: SyncEnvelopeIssue[]): { ok: false; error: InvalidEnvelopeError } {
   return { ok: false, error: { code: "invalid-envelope", issues } };
 }
 
-function toIssues(
+export function toEnvelopeIssues(
   input: Record<string, unknown>,
   issues: readonly SchemaIssue[],
 ): SyncEnvelopeIssue[] {

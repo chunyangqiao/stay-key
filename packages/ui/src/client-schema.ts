@@ -1,5 +1,8 @@
 import { vaultEntrySchema, vaultSettingsSchema } from "@stay-key/core";
+import { MIGRATION_SOURCES } from "@stay-key/protocol";
 import { z } from "zod";
+
+import { MIGRATION_FAILURE_REASONS } from "./client";
 
 export const stayKeyAppInfoSchema = z.object({
   version: z.string(),
@@ -24,6 +27,21 @@ const pairingStateSchema = z.object({
   code: pairingCodeSchema.optional(),
   clients: z.array(pairedClientSummarySchema),
 });
+
+const migrationStateSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("required") }),
+  z.object({
+    status: z.literal("pending"),
+    migrationId: z.string().min(1),
+    clientName: z.string().optional(),
+    receivedAt: z.number().optional(),
+  }),
+  z.object({
+    status: z.literal("failed"),
+    reason: z.enum(MIGRATION_FAILURE_REASONS),
+  }),
+  z.object({ status: z.literal("completed"), source: z.enum(MIGRATION_SOURCES) }),
+]);
 
 export const createPairingCodeResultSchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), code: pairingCodeSchema }),
@@ -71,6 +89,7 @@ export const stayKeyStateSchema = z.object({
     status: z.enum(["local-only", "unpaired", "connecting", "connected", "disconnected"]),
   }),
   pairing: pairingStateSchema.optional(),
+  migration: migrationStateSchema.optional(),
   appInfo: stayKeyAppInfoSchema,
 });
 

@@ -1,5 +1,6 @@
 import type {
   CreatePairingCodeResult,
+  MigrationDecision,
   StayKeyAppInfo,
   StayKeyClient,
   StayKeyState,
@@ -28,6 +29,7 @@ export type ClientRequest =
   | { type: "reset-pin"; pin: string }
   | { type: "update-recovery"; question: string; answer: string }
   | { type: "create-pairing-code" }
+  | { type: "resolve-migration"; decision: MigrationDecision }
   | { type: "is-authorized"; sessionId: string }
   | { type: "read-entry-file"; sessionId: string }
   | { type: "write-entry-file"; sessionId: string }

@@ -6,14 +6,17 @@ import { app, clipboard, dialog, ipcMain, powerMonitor, shell } from "electron";
 import { CLIENT_EVENT_CHANNEL, CLIENT_REQUEST_CHANNEL } from "@/shared/client-messages";
 
 import { resolveAssetUrls } from "./assets";
+import { writeFileAtomic } from "./atomic-file";
 import { createFileClientCredentialStore } from "./client-credentials";
 import { createClientHost } from "./client-host";
 import { createSecretClipboard } from "./clipboard";
 import { createFileEnvelopeStorage } from "./envelope-storage";
 import { createAppLifecycle } from "./lifecycle";
+import { createMigrationManager } from "./migration";
 import { createPairingManager } from "./pairing";
 import { createPreferencesStorage } from "./preferences-storage";
 import { createSafeStorageProtector } from "./safe-storage";
+import { createSerialQueue } from "./serial-queue";
 import { createMemorySessionStorage } from "./session-storage";
 import { startSyncService } from "./sync-service";
 import { createTray } from "./tray";
@@ -75,10 +78,26 @@ async function start(): Promise<void> {
     createSafeStorageProtector(),
   );
   const pairing = createPairingManager({ credentials });
+  const serialize = createSerialQueue();
+  const envelopeStorage = createFileEnvelopeStorage(
+    vaultStorage,
+    path.join(userDataDir, "sync-state.json"),
+  );
+  const migrations = createMigrationManager({
+    storage: envelopeStorage,
+    serialize,
+    retainVault: (vault, migrationId) =>
+      writeFileAtomic(
+        path.join(userDataDir, `vault.before-migration-${migrationId}.json`),
+        JSON.stringify(vault),
+      ),
+  });
   const syncService = await startSyncService({
-    storage: createFileEnvelopeStorage(vaultStorage, path.join(userDataDir, "sync-state.json")),
+    storage: envelopeStorage,
     credentials,
     pairing,
+    migrations,
+    serialize,
     port: SYNC_SERVICE_PORT,
   }).catch((error: unknown) => {
     console.error("无法启动本地同步服务。", error);
@@ -110,6 +129,7 @@ async function start(): Promise<void> {
     sessionStorage: createMemorySessionStorage(),
     preferences,
     pairing,
+    migrations,
   });
   ipcMain.handle(CLIENT_REQUEST_CHANNEL, (_event, payload: unknown) => host.handle(payload));
   host.subscribe((event) => {

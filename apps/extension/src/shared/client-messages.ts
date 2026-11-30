@@ -26,6 +26,8 @@ export type ClientRequest =
   | { type: "update-recovery"; question: string; answer: string }
   | { type: "is-authorized"; sessionId: string }
   | { type: "pair-desktop"; code: string }
+  | { type: "refresh-migration" }
+  | { type: "retry-migration" }
   | { type: "copy-text"; value: string }
   | { type: "get-active-host" }
   | { type: "get-app-info" }
