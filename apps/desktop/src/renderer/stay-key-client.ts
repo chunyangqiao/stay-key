@@ -5,6 +5,7 @@ import {
   type UnlockOutcome,
 } from "@stay-key/ui/client";
 import {
+  createPairingCodeResultSchema,
   stayKeyAppInfoSchema,
   stayKeyClientEventSchema,
   stayKeyClientResponseSchema,
@@ -12,6 +13,7 @@ import {
 } from "@stay-key/ui/client-schema";
 
 import type { ClientRequest, ClientResult, StayKeyBridge } from "@/shared/client-messages";
+import type { CreatePairingCodeResult } from "@stay-key/ui/client";
 
 export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient {
   let state: StayKeyState = createInitialState({
@@ -114,6 +116,13 @@ export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient
     },
     async updateRecoveryCredentials(question, answer) {
       return (await send<boolean>({ type: "update-recovery", question, answer })) === true;
+    },
+    async createPairingCode() {
+      const result = await send<CreatePairingCodeResult>({ type: "create-pairing-code" });
+      if (!result) {
+        throw new Error("无法生成配对码");
+      }
+      return createPairingCodeResultSchema.parse(result);
     },
     async isAuthorized(sessionId) {
       return (await send<boolean>({ type: "is-authorized", sessionId }, false)) === true;

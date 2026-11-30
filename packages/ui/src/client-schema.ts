@@ -7,6 +7,29 @@ export const stayKeyAppInfoSchema = z.object({
   smallIconUrl: z.string(),
 });
 
+const pairingCodeSchema = z.object({
+  value: z.string(),
+  expiresAt: z.number(),
+});
+
+const pairedClientSummarySchema = z.object({
+  clientId: z.string(),
+  clientName: z.string(),
+  pairedAt: z.number(),
+});
+
+const pairingStateSchema = z.object({
+  serviceAvailable: z.boolean(),
+  credentialStorageAvailable: z.boolean(),
+  code: pairingCodeSchema.optional(),
+  clients: z.array(pairedClientSummarySchema),
+});
+
+export const createPairingCodeResultSchema = z.discriminatedUnion("ok", [
+  z.object({ ok: z.literal(true), code: pairingCodeSchema }),
+  z.object({ ok: z.literal(false), error: z.object({ code: z.literal("pairing-unavailable") }) }),
+]);
+
 export const unlockOutcomeSchema = z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true) }),
   z.object({
@@ -30,6 +53,7 @@ export const stayKeyStateSchema = z.object({
   pinCooldownUntil: z.number().optional(),
   recoveryCooldownUntil: z.number().optional(),
   sync: z.object({ status: z.literal("local-only") }),
+  pairing: pairingStateSchema.optional(),
   appInfo: stayKeyAppInfoSchema,
 });
 

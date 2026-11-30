@@ -38,9 +38,36 @@ export type CredentialRevokedError = {
   code: "credential-revoked";
 };
 
+export type PairingCodeInvalidError = {
+  code: "pairing-code-invalid";
+};
+
+export type PairingCodeExpiredError = {
+  code: "pairing-code-expired";
+};
+
+export type PairingCodeUsedError = {
+  code: "pairing-code-used";
+};
+
+export type PairingRequestInvalidError = {
+  code: "pairing-request-invalid";
+};
+
+export type PairingUnavailableError = {
+  code: "pairing-unavailable";
+};
+
 export type ServiceUnavailableError = {
   code: "service-unavailable";
 };
+
+export type PairingError =
+  | PairingCodeInvalidError
+  | PairingCodeExpiredError
+  | PairingCodeUsedError
+  | PairingRequestInvalidError
+  | PairingUnavailableError;
 
 export type SyncError =
   | InvalidEnvelopeError
@@ -81,7 +108,20 @@ export const syncErrorSchema = z.discriminatedUnion("code", [
   z.object({ code: z.literal("service-unavailable") }),
 ]);
 
+const pairingErrorSchema = z.discriminatedUnion("code", [
+  z.object({ code: z.literal("pairing-code-invalid") }),
+  z.object({ code: z.literal("pairing-code-expired") }),
+  z.object({ code: z.literal("pairing-code-used") }),
+  z.object({ code: z.literal("pairing-request-invalid") }),
+  z.object({ code: z.literal("pairing-unavailable") }),
+]);
+
 export function parseSyncError(value: unknown): SyncError | undefined {
   const result = syncErrorSchema.safeParse(value);
+  return result.success ? result.data : undefined;
+}
+
+export function parsePairingError(value: unknown): PairingError | undefined {
+  const result = pairingErrorSchema.safeParse(value);
   return result.success ? result.data : undefined;
 }

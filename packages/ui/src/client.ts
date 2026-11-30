@@ -10,6 +10,28 @@ import {
 export type SyncStatus = "local-only";
 export type LockReason = "user" | "idle" | "system";
 
+export type PairingCode = {
+  value: string;
+  expiresAt: number;
+};
+
+export type PairedClientSummary = {
+  clientId: string;
+  clientName: string;
+  pairedAt: number;
+};
+
+export type PairingState = {
+  serviceAvailable: boolean;
+  credentialStorageAvailable: boolean;
+  code?: PairingCode;
+  clients: PairedClientSummary[];
+};
+
+export type CreatePairingCodeResult =
+  | { ok: true; code: PairingCode }
+  | { ok: false; error: { code: "pairing-unavailable" } };
+
 export type StayKeyAppInfo = {
   version: string;
   brandIconUrl: string;
@@ -29,6 +51,7 @@ export type StayKeyState = {
   pinCooldownUntil?: number;
   recoveryCooldownUntil?: number;
   sync: { status: SyncStatus };
+  pairing?: PairingState;
   appInfo: StayKeyAppInfo;
 };
 
@@ -85,6 +108,7 @@ export type StayKeyClient = {
   updateSettings(partial: Partial<VaultSettings>): Promise<boolean>;
   resetPin(pin: string): Promise<boolean>;
   updateRecoveryCredentials(question: string, answer: string): Promise<boolean>;
+  createPairingCode?(): Promise<CreatePairingCodeResult>;
   isAuthorized(sessionId: string): Promise<boolean>;
   copyText(value: string): Promise<void>;
   getActiveHost(): Promise<string | undefined>;

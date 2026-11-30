@@ -9,6 +9,7 @@ import { ResetPinScreen } from "./screens/reset-pin-screen";
 import { SettingsAboutScreen } from "./screens/settings-about-screen";
 import { SettingsClipboardScreen } from "./screens/settings-clipboard-screen";
 import { SettingsHubScreen } from "./screens/settings-hub-screen";
+import { SettingsPairingScreen } from "./screens/settings-pairing-screen";
 import { SettingsRecoveryScreen } from "./screens/settings-recovery-screen";
 import { SettingsSecurityScreen } from "./screens/settings-security-screen";
 import { SetupPinScreen } from "./screens/setup-pin-screen";
@@ -60,6 +61,7 @@ export function PanelRoutes() {
         path={panelPaths.settingsRecovery}
         element={gated("app", <SettingsRecoveryScreen />)}
       />
+      <Route path={panelPaths.settingsPairing} element={gated("app", <SettingsPairingScreen />)} />
       <Route path="*" element={<RegionFallback />} />
     </Routes>
   );

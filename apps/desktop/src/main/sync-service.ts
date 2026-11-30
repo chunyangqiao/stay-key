@@ -4,14 +4,19 @@ import {
   SYNC_PROTOCOL_VERSION,
   SYNC_SERVICE_HOST,
   SYNC_SERVICE_PATHS,
+  SYNC_WEBSOCKET_TOKEN_PARAM,
   parseSyncEnvelope,
+  syncPairingRequestSchema,
 } from "@stay-key/protocol";
 import { WebSocket, WebSocketServer } from "ws";
 
 import { createSerialQueue } from "./serial-queue";
 
+import type { ClientCredentialStore } from "./client-credentials";
 import type { EnvelopeStorage } from "./envelope-storage";
+import type { PairingManager } from "./pairing";
 import type {
+  PairingError,
   SyncConflictError,
   SyncEnvelope,
   SyncEnvelopeParseError,
@@ -35,14 +40,26 @@ export type SyncService = {
 
 export type SyncServiceOptions = {
   storage: EnvelopeStorage;
+  credentials: ClientCredentialStore;
+  pairing: PairingManager;
   port: number;
 };
 
 type CommitResult = { ok: true; envelope: SyncEnvelope } | { ok: false; error: SyncConflictError };
 
 export async function startSyncService(options: SyncServiceOptions): Promise<SyncService> {
-  const { storage } = options;
+  const { storage, credentials, pairing } = options;
   const serialize = createSerialQueue();
+  await credentials.init();
+
+  function hasClientToken(request: IncomingMessage): boolean {
+    const header = request.headers.authorization;
+    if (typeof header !== "string") {
+      return false;
+    }
+    const token = /^Bearer\s+(.+)$/i.exec(header)?.[1]?.trim();
+    return token !== undefined && token.length > 0 && credentials.find(token) !== undefined;
+  }
 
   async function commit(submitted: SyncEnvelope): Promise<CommitResult> {
     const current = await storage.read();
@@ -83,7 +100,37 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
       return;
     }
 
+    if (pathname === SYNC_SERVICE_PATHS.pairing) {
+      if (request.method !== "POST") {
+        sendJson(response, 405, { code: "method-not-allowed" });
+        return;
+      }
+      let body: unknown;
+      try {
+        body = await readRequestBody(request);
+      } catch {
+        body = undefined;
+      }
+      const parsed = syncPairingRequestSchema.safeParse(body);
+      if (!parsed.success) {
+        sendJson(response, 400, { code: "pairing-request-invalid" });
+        return;
+      }
+      const result = await pairing.redeem(parsed.data.code, parsed.data.clientName);
+      if (!result.ok) {
+        sendJson(response, pairingErrorStatus(result.error), result.error);
+        return;
+      }
+      sendJson(response, 201, result.client);
+      return;
+    }
+
     if (pathname === SYNC_SERVICE_PATHS.envelope) {
+      if (!hasClientToken(request)) {
+        sendJson(response, 401, { code: "not-paired" });
+        return;
+      }
+
       if (request.method === "GET") {
         const envelope = await serialize(() => storage.read());
         if (envelope === undefined) {
@@ -140,7 +187,15 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
     throw new Error("同步服务未能获取监听地址。");
   }
 
-  const events = new WebSocketServer({ server, path: SYNC_SERVICE_PATHS.events });
+  const events = new WebSocketServer({
+    server,
+    path: SYNC_SERVICE_PATHS.events,
+    verifyClient(info, done) {
+      const url = new URL(info.req.url ?? "/", `http://${SYNC_SERVICE_HOST}`);
+      const token = url.searchParams.get(SYNC_WEBSOCKET_TOKEN_PARAM);
+      done(token !== null && credentials.find(token) !== undefined);
+    },
+  });
 
   events.on("connection", (client) => {
     void serialize(() => storage.read())
@@ -229,6 +284,19 @@ function errorStatus(error: SyncEnvelopeParseError): number {
     case "protocol-incompatible":
     case "vault-version-incompatible":
       return 426;
+  }
+}
+
+function pairingErrorStatus(error: PairingError): number {
+  switch (error.code) {
+    case "pairing-request-invalid":
+      return 400;
+    case "pairing-unavailable":
+      return 503;
+    case "pairing-code-invalid":
+    case "pairing-code-expired":
+    case "pairing-code-used":
+      return 401;
   }
 }
 

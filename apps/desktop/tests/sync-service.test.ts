@@ -1,19 +1,28 @@
 import { once } from "node:events";
-import { chmod, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { SYNC_PROTOCOL_VERSION, SYNC_SERVICE_PATHS, parseSyncEnvelope } from "@stay-key/protocol";
+import {
+  SYNC_PROTOCOL_VERSION,
+  SYNC_SERVICE_PATHS,
+  parseSyncEnvelope,
+  syncPairingResultSchema,
+} from "@stay-key/protocol";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { WebSocket } from "ws";
 
+import { createFileClientCredentialStore } from "@/main/client-credentials";
 import { createClientHost } from "@/main/client-host";
 import { createFileEnvelopeStorage } from "@/main/envelope-storage";
+import { createPairingManager } from "@/main/pairing";
 import { startSyncService } from "@/main/sync-service";
 import { createFileVaultStorage } from "@/main/vault-storage";
 
-import { hostPorts, onboarding } from "./helpers";
+import { createTestProtector, hostPorts, onboarding } from "./helpers";
 
+import type { ClientCredentialStore } from "@/main/client-credentials";
+import type { PairingManager } from "@/main/pairing";
 import type { SyncService } from "@/main/sync-service";
 import type { PersistedVault } from "@stay-key/core";
 import type { SyncEnvelope } from "@stay-key/protocol";
@@ -57,6 +66,9 @@ function baseEnvelope(): SyncEnvelope {
 let userDataDir: string;
 let vaultPath: string;
 let service: SyncService | undefined;
+let credentials: ClientCredentialStore;
+let pairing: PairingManager;
+let token: string;
 
 beforeEach(async () => {
   userDataDir = await mkdtemp(path.join(tmpdir(), "stay-key-sync-"));
@@ -69,12 +81,30 @@ afterEach(async () => {
   await rm(userDataDir, { recursive: true, force: true });
 });
 
-function start(): Promise<SyncService> {
+async function start(): Promise<SyncService> {
+  credentials = createFileClientCredentialStore(
+    path.join(userDataDir, "paired-clients.json"),
+    createTestProtector(),
+  );
+  await credentials.init();
+  pairing = createPairingManager({ credentials });
+  const code = pairing.createCode();
+  if (!code.ok) {
+    throw new Error(code.error.code);
+  }
+  const redeemed = await pairing.redeem(code.code.value, "测试扩展");
+  if (!redeemed.ok) {
+    throw new Error(redeemed.error.code);
+  }
+  token = redeemed.client.token;
+
   return startSyncService({
     storage: createFileEnvelopeStorage(
       createFileVaultStorage(vaultPath),
       path.join(userDataDir, "sync-state.json"),
     ),
+    credentials,
+    pairing,
     port: 0,
   });
 }
@@ -83,8 +113,14 @@ function serviceUrl(service: SyncService, pathname: string): string {
   return `http://127.0.0.1:${String(service.port)}${pathname}`;
 }
 
+function authorizedFetch(service: SyncService, pathname: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  headers.set("authorization", `Bearer ${token}`);
+  return fetch(serviceUrl(service, pathname), { ...init, headers });
+}
+
 function putEnvelope(service: SyncService, body: unknown): Promise<Response> {
-  return fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope), {
+  return authorizedFetch(service, SYNC_SERVICE_PATHS.envelope, {
     method: "PUT",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -120,7 +156,7 @@ it("握手只在回环地址返回同步协议版本", async () => {
 
 it("读取返回加密信封，提交后提升同步修订并以原子替换保存", async () => {
   service = await start();
-  const empty = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope));
+  const empty = await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope);
   expect(empty.status).toBe(204);
 
   const submitted = baseEnvelope();
@@ -129,11 +165,18 @@ it("读取返回加密信封，提交后提升同步修订并以原子替换保�
   const committed = await written.json();
   expect(committed).toEqual({ ...submitted, syncRevision: 1 });
 
-  const readBack = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope));
+  const readBack = await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope);
   expect(readBack.status).toBe(200);
   expect(await readBack.json()).toEqual(committed);
   expect(JSON.parse(await readFile(vaultPath, "utf8"))).toEqual(vault);
-  expect((await readdir(userDataDir)).sort()).toEqual(["sync-state.json", "vault.json"]);
+  expect((await readdir(userDataDir)).sort()).toEqual([
+    "paired-clients.json",
+    "sync-state.json",
+    "vault.json",
+  ]);
+  expect(
+    (await readFile(path.join(userDataDir, "paired-clients.json"), "utf8")).includes(token),
+  ).toBe(false);
 });
 
 it("只接受加密信封，明文秘密、未知字段和不兼容协议都被拒绝", async () => {
@@ -156,7 +199,7 @@ it("只接受加密信封，明文秘密、未知字段和不兼容协议都被�
     expect(body).not.toContain("123456");
   }
 
-  const readBack = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope));
+  const readBack = await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope);
   expect(await readBack.json()).toEqual(committed);
 
   const wrongProtocol = await putEnvelope(service, { ...committed, protocolVersion: 2 });
@@ -193,7 +236,7 @@ it("基于旧同步修订的提交返回冲突，权威文件保持不变", asyn
     currentSyncRevision: 1,
   });
 
-  const readBack = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope));
+  const readBack = await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope);
   expect(await readBack.json()).toMatchObject({ syncRevision: 1, vault });
 });
 
@@ -215,15 +258,19 @@ it("写入失败时上一份信封仍完整可读，且不留下临时文件", a
   }
 
   expect(status).toBe(500);
-  const readBack = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope));
+  const readBack = await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope);
   expect(await readBack.json()).toEqual(committed);
-  expect((await readdir(userDataDir)).sort()).toEqual(["sync-state.json", "vault.json"]);
+  expect((await readdir(userDataDir)).sort()).toEqual([
+    "paired-clients.json",
+    "sync-state.json",
+    "vault.json",
+  ]);
 });
 
 it("WebSocket 事件流报告当前修订，并在提交后通知更新", async () => {
   service = await start();
   const socket = new WebSocket(
-    `ws://127.0.0.1:${String(service.port)}${SYNC_SERVICE_PATHS.events}`,
+    `ws://127.0.0.1:${String(service.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(token)}`,
   );
   const ready = nextEvent(socket);
   await once(socket, "open");
@@ -245,12 +292,9 @@ it("Desktop 锁定时仍能同步加密快照，且服务不持有任何解密�
   expect((await host.handle({ type: "create-vault", input: onboarding })).ok).toBe(true);
   expect((await host.handle({ type: "lock" })).ok).toBe(true);
 
-  service = await startSyncService({
-    storage: createFileEnvelopeStorage(vaultStorage, path.join(userDataDir, "sync-state.json")),
-    port: 0,
-  });
+  service = await start();
 
-  const current = await envelopeOf(await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope)));
+  const current = await envelopeOf(await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope));
   const encryptedPayload = {
     iv: "ZXh0ZW5zaW9uLWl2",
     ciphertext: "ZXh0ZW5zaW9uLWNpcGhlcnRleHQ",
@@ -272,6 +316,108 @@ it("Desktop 锁定时仍能同步加密快照，且服务不持有任何解密�
   expect(JSON.parse(await readFile(vaultPath, "utf8")).payload).toEqual(encryptedPayload);
 });
 
+it("未配对、未知令牌和缺失令牌都无法读写同步资源", async () => {
+  service = await start();
+
+  for (const response of [
+    await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope)),
+    await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope), {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(baseEnvelope()),
+    }),
+    await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope), {
+      headers: { authorization: "Bearer unknown-token" },
+    }),
+    await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope), {
+      headers: { origin: "chrome-extension://authorized-looking-origin" },
+    }),
+  ]) {
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ code: "not-paired" });
+  }
+
+  const unauthenticatedSocket = new WebSocket(
+    `ws://127.0.0.1:${String(service.port)}${SYNC_SERVICE_PATHS.events}`,
+  );
+  await expect(once(unauthenticatedSocket, "error")).resolves.toBeDefined();
+});
+
+it("单次配对码通过 HTTP 换取独立令牌，重复使用被拒绝", async () => {
+  service = await start();
+  const code = pairing.createCode();
+  if (!code.ok) {
+    throw new Error(code.error.code);
+  }
+
+  const paired = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.pairing), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: code.code.value, clientName: "工作资料" }),
+  });
+  expect(paired.status).toBe(201);
+  const client = syncPairingResultSchema.parse(await paired.json());
+  expect(client).toMatchObject({ clientName: "工作资料" });
+  expect(client.token).not.toBe(token);
+
+  const read = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope), {
+    headers: { authorization: `Bearer ${client.token}` },
+  });
+  expect(read.status).toBe(204);
+
+  const replay = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.pairing), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: code.code.value, clientName: "其他扩展" }),
+  });
+  expect(replay.status).toBe(401);
+  expect(await replay.json()).toEqual({ code: "pairing-code-used" });
+});
+
+it("配对请求不接受 PIN、恢复答案或未知字段", async () => {
+  service = await start();
+  const code = pairing.createCode();
+  if (!code.ok) {
+    throw new Error(code.error.code);
+  }
+
+  for (const body of [
+    { code: code.code.value, pin: "123456" },
+    { code: code.code.value, recoveryAnswer: "Mochi the cat" },
+    { code: code.code.value, clientName: 42 },
+    { clientName: "缺少配对码" },
+  ]) {
+    const response = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.pairing), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ code: "pairing-request-invalid" });
+  }
+});
+
+it("配对凭据文件损坏时同步服务拒绝启动，不会退化为未认证服务", async () => {
+  const credentialsPath = path.join(userDataDir, "paired-clients.json");
+  await writeFile(credentialsPath, "{broken", "utf8");
+  const credentials: ClientCredentialStore = createFileClientCredentialStore(
+    credentialsPath,
+    createTestProtector(),
+  );
+
+  await expect(
+    startSyncService({
+      storage: createFileEnvelopeStorage(
+        createFileVaultStorage(vaultPath),
+        path.join(userDataDir, "sync-state.json"),
+      ),
+      credentials,
+      pairing: createPairingManager({ credentials }),
+      port: 0,
+    }),
+  ).rejects.toThrow("配对凭据文件已损坏");
+});
+
 it("服务重启后保留同步修订，旧修订继续冲突", async () => {
   service = await start();
   const base = baseEnvelope();
@@ -280,7 +426,7 @@ it("服务重启后保留同步修订，旧修订继续冲突", async () => {
   service = undefined;
 
   service = await start();
-  const current = await envelopeOf(await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope)));
+  const current = await envelopeOf(await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope));
   expect(current.syncRevision).toBe(1);
 
   const stale = await putEnvelope(service, base);
