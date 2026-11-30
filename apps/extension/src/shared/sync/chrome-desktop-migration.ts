@@ -11,7 +11,7 @@ import type { PersistedVault } from "@stay-key/core";
 const MIGRATION_RECORD_KEY = "stay-key.desktop-migration";
 const BACKUP_VAULT_KEY = "stay-key.vault-before-migration";
 
-async function readRecord(): Promise<DesktopMigrationRecord | undefined> {
+export async function readMigrationRecord(): Promise<DesktopMigrationRecord | undefined> {
   const stored = (await chrome.storage.local.get(MIGRATION_RECORD_KEY))[MIGRATION_RECORD_KEY];
   if (stored === undefined) {
     return undefined;
@@ -25,7 +25,7 @@ async function readRecord(): Promise<DesktopMigrationRecord | undefined> {
   return undefined;
 }
 
-async function writeRecord(record: DesktopMigrationRecord): Promise<void> {
+export async function writeMigrationRecord(record: DesktopMigrationRecord): Promise<void> {
   await chrome.storage.local.set({ [MIGRATION_RECORD_KEY]: record });
 }
 
@@ -42,16 +42,21 @@ async function writeBackup(vault: PersistedVault): Promise<void> {
   await chrome.storage.local.set({ [BACKUP_VAULT_KEY]: vault });
 }
 
-export const chromeDesktopMigration = createDesktopMigration({
-  readCredential: readDesktopCredential,
-  readVault: readPersistedVault,
-  writeVault: writePersistedVault,
-  readBackup,
-  writeBackup,
-  readRecord,
-  writeRecord,
-  async onVaultReplaced() {
-    await chromeVaultSession.lock();
-    await chromeVaultSession.hydrate();
-  },
-});
+export function createChromeDesktopMigration(serviceUrl?: string) {
+  return createDesktopMigration({
+    readCredential: readDesktopCredential,
+    readVault: readPersistedVault,
+    writeVault: writePersistedVault,
+    readBackup,
+    writeBackup,
+    readRecord: readMigrationRecord,
+    writeRecord: writeMigrationRecord,
+    async onVaultReplaced() {
+      await chromeVaultSession.lock();
+      await chromeVaultSession.hydrate();
+    },
+    ...(serviceUrl === undefined ? {} : { serviceUrl }),
+  });
+}
+
+export const chromeDesktopMigration = createChromeDesktopMigration();

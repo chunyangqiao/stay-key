@@ -147,6 +147,9 @@ export function createChromeStayKeyClient(): StayKeyClient {
         ? pairDesktopResultSchema.parse(result)
         : { ok: false, error: "service-unavailable" };
     },
+    async refreshSync() {
+      await send({ type: "refresh-sync" });
+    },
     async refreshMigration() {
       await send({ type: "refresh-migration" });
     },

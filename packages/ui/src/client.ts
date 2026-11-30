@@ -80,7 +80,7 @@ export type StayKeyState = {
   recoveryQuestion?: string;
   pinCooldownUntil?: number;
   recoveryCooldownUntil?: number;
-  sync: { status: SyncStatus };
+  sync: { status: SyncStatus; readOnly?: boolean; cachedAt?: number };
   pairing?: PairingState;
   migration?: MigrationState;
   appInfo: StayKeyAppInfo;
@@ -141,6 +141,7 @@ export type StayKeyClient = {
   updateRecoveryCredentials(question: string, answer: string): Promise<boolean>;
   createPairingCode?(): Promise<CreatePairingCodeResult>;
   pairDesktop?(code: string): Promise<PairDesktopResult>;
+  refreshSync?(): Promise<void>;
   resolveMigration?(decision: MigrationDecision): Promise<boolean>;
   refreshMigration?(): Promise<void>;
   retryMigration?(): Promise<void>;

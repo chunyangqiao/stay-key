@@ -5,23 +5,26 @@ import { toast } from "sonner";
 
 import { BrandHeader } from "../components/app-header";
 import { PinOtp } from "../components/pin-otp";
+import { ReadOnlyNotice } from "../components/read-only-notice";
 import { Screen, ScreenBody } from "../components/screen";
 import { Button } from "../components/ui/button";
 import { Label } from "../components/ui/label";
 import { getErrorMessage } from "../error-message";
+import { useReadOnly } from "../hooks/use-read-only";
 import { panelPaths } from "../paths";
 import { useStayKeyClient, useStayKeyState } from "../state";
 
 export function ResetPinScreen() {
   const client = useStayKeyClient();
   const unlocked = useStayKeyState((state) => state.unlocked);
+  const readOnly = useReadOnly();
   const navigate = useNavigate();
 
   const [pin, setPin] = React.useState("");
   const [error, setError] = React.useState<string | undefined>();
   const [pending, setPending] = React.useState(false);
 
-  const canSubmit = unlocked && isValidPin(pin) && !pending;
+  const canSubmit = unlocked && !readOnly && isValidPin(pin) && !pending;
 
   async function handleSave() {
     if (!unlocked) {
@@ -58,6 +61,11 @@ export function ResetPinScreen() {
         <p className="mt-2 text-sm leading-5 text-muted-foreground">
           验证通过。请设置新的 6 位数字 PIN 码。
         </p>
+        {readOnly ? (
+          <ReadOnlyNotice className="mt-2">
+            Desktop 离线，只读状态下无法重置 PIN 码。
+          </ReadOnlyNotice>
+        ) : null}
 
         <div className="mt-7">
           <Label htmlFor="reset-pin">新 PIN 码</Label>

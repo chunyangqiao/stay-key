@@ -87,6 +87,8 @@ export const stayKeyStateSchema = z.object({
   recoveryCooldownUntil: z.number().optional(),
   sync: z.object({
     status: z.enum(["local-only", "unpaired", "connecting", "connected", "disconnected"]),
+    readOnly: z.boolean().optional(),
+    cachedAt: z.number().optional(),
   }),
   pairing: pairingStateSchema.optional(),
   migration: migrationStateSchema.optional(),

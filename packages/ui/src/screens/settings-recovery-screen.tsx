@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import { toast } from "sonner";
 
 import { AppHeader } from "../components/app-header";
+import { ReadOnlyNotice } from "../components/read-only-notice";
 import { Screen, ScreenBody } from "../components/screen";
 import { Button } from "../components/ui/button";
 import { Checkbox } from "../components/ui/checkbox";
@@ -11,6 +12,7 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Textarea } from "../components/ui/textarea";
 import { getErrorMessage } from "../error-message";
+import { useReadOnly } from "../hooks/use-read-only";
 import { panelPaths } from "../paths";
 import { useStayKeyClient, useStayKeyState } from "../state";
 
@@ -18,6 +20,7 @@ export function SettingsRecoveryScreen() {
   const navigate = useNavigate();
   const client = useStayKeyClient();
   const { unlocked, recoveryQuestion: currentQuestion = "" } = useStayKeyState();
+  const readOnly = useReadOnly();
   const [question, setQuestion] = React.useState(currentQuestion);
   const [answer, setAnswer] = React.useState("");
   const [acceptedRisk, setAcceptedRisk] = React.useState(false);
@@ -31,6 +34,7 @@ export function SettingsRecoveryScreen() {
   const answerTooShort = answer.length > 0 && answer.length < RECOVERY_ANSWER_MIN_LENGTH;
   const canSubmit =
     unlocked &&
+    !readOnly &&
     question.trim().length > 0 &&
     answer.length >= RECOVERY_ANSWER_MIN_LENGTH &&
     acceptedRisk &&
@@ -67,6 +71,7 @@ export function SettingsRecoveryScreen() {
         <p className="text-sm text-muted-foreground">
           忘记 PIN 码时，可用安全提示问题的答案重置 PIN 码。更新问题和答案不会清空保险库条目。
         </p>
+        {readOnly ? <ReadOnlyNotice className="mt-2" /> : null}
 
         <div className="mt-4 rounded-xl border border-border bg-secondary/50 px-3 py-2.5">
           <p className="text-micro text-muted-foreground">当前提示问题</p>

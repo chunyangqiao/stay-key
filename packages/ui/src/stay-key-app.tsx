@@ -2,6 +2,7 @@ import * as React from "react";
 import { MemoryRouter, useLocation } from "react-router";
 import { toast } from "sonner";
 
+import { SyncStatusBanner } from "./components/sync-status-banner";
 import { useIdleLock } from "./hooks/use-idle-lock";
 import { entryPathForRegion, sessionRegion } from "./paths";
 import { PanelRoutes } from "./routes";
@@ -64,6 +65,7 @@ function HydratedApp({ onAppPathChange }: { onAppPathChange?: (path: string) => 
   return (
     <main className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
       <div className="mx-auto flex h-full w-full max-w-app flex-col overflow-hidden">
+        <SyncStatusBanner />
         <MemoryRouter key={region} initialEntries={[entryPath]}>
           {onAppPathChange ? <AppPathWatcher onChange={onAppPathChange} /> : null}
           <PanelRoutes />
