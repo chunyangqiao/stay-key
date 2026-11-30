@@ -13,6 +13,7 @@
 - Before finishing, run `pnpm lint` (warnings fail the check) and `pnpm typecheck`.
 - CI runs those checks and `pnpm test` on every pull request; the pre-commit hook only formats and lints staged files.
 - Run long builds unpiped so their progress stays visible; a pipe such as `| tail` buffers everything until the command exits, which reads as a hang.
+- For GUI-only wiring (window bounds, tray), smoke-test through the `electron` skill; jsdom cannot drive a real `BrowserWindow`.
 
 ## Environment Requirements
 

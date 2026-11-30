@@ -10,7 +10,7 @@ The root `stay-key` package owns the product version and the root `CHANGELOG.md`
 
 Publish from a push to `main`.
 
-A release runs when a changeset markdown file other than `README.md` sits directly in `.changeset/`. Add that file on the feature branch with `pnpm exec changeset`, and merge it with the change. A push with no pending changeset succeeds and leaves the Release list unchanged. The baseline `0.1.0` is not a GitHub Release.
+A release runs when a changeset markdown file other than `README.md` sits directly in `.changeset/`. Add that file on the feature branch with `pnpm exec changeset`, and merge it with the change. When the interactive CLI is unavailable, write `.changeset/<name>.md` directly: YAML frontmatter with `"stay-key": patch` (or `minor`/`major`), then a prose paragraph describing the change. A push with no pending changeset succeeds and leaves the Release list unchanged. The baseline `0.1.0` is not a GitHub Release.
 
 `changeset version` on the release branch updates the `package.json` files for the packages in that fixed group and writes the release notes to the root `CHANGELOG.md`. Leave that bump to CI.
 
