@@ -26,5 +26,25 @@ export default {
         };
       },
     },
+    "no-hand-rolled-atomic-write": {
+      create(context) {
+        return {
+          CallExpression(node) {
+            const { callee, arguments: args } = node;
+            if (callee.type !== "Identifier" || callee.name !== "open") {
+              return;
+            }
+            const flags = args[1];
+            if (flags?.type === "Literal" && flags.value === "w") {
+              context.report({
+                node,
+                message:
+                  "Persist internal files with writeFileAtomic from src/main/atomic-file.ts instead of opening a file for writing.",
+              });
+            }
+          },
+        };
+      },
+    },
   },
 };

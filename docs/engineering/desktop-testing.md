@@ -11,6 +11,15 @@ pnpm --filter @stay-key/desktop typecheck
 
 For file failures and races, use real files in a temporary directory. Inject the failure, lock, or competing write at the relevant I/O call instead of sleeping. Use `vi.mock("node:fs/promises", { spy: true })` with `vi.importActual` for the real implementation; the ESM namespace exports cannot be patched directly with `vi.spyOn`. See the [entry-file tests](../../apps/desktop/tests/entry-file.test.ts) and the [entry-file invariants](../adr/0001-plaintext-entry-file.md).
 
+## Verification ladder
+
+Run the cheapest check that covers the change, then widen:
+
+1. The focused Vitest files and the affected package's typecheck, for example `pnpm --filter @stay-key/desktop test tests/sync-service.test.ts` and `pnpm --filter @stay-key/desktop typecheck`.
+2. Main or preload changes: build that Vite target directly, for example `cd apps/desktop && pnpm exec vite build --config vite.main.config.ts`. Delete `apps/desktop/dist` afterwards.
+3. The repository gates: `pnpm lint`, `pnpm typecheck`, `pnpm test`.
+4. Packaged output only when the artifact itself is the deliverable. `electron-forge package` downloads the Electron binary while its spinner reads `Copying files`; on a slow link set `ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/` and bound the wait. CI's `pnpm build` covers the release path.
+
 ## Native smoke checks
 
 Smoke-test native file dialogs, window behavior, and the tray in a real Electron process. Start a disposable profile and use synthetic data only:
