@@ -142,6 +142,26 @@ function putEnvelope(service: SyncService, body: unknown): Promise<Response> {
   });
 }
 
+function putEnvelopeAs(service: SyncService, bearer: string, body: unknown): Promise<Response> {
+  return fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope), {
+    method: "PUT",
+    headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
+    body: JSON.stringify(body),
+  });
+}
+
+async function pairAnotherClient(clientName: string): Promise<string> {
+  const code = pairing.createCode();
+  if (!code.ok) {
+    throw new Error(code.error.code);
+  }
+  const redeemed = await pairing.redeem(code.code.value, clientName);
+  if (!redeemed.ok) {
+    throw new Error(redeemed.error.code);
+  }
+  return redeemed.client.token;
+}
+
 async function envelopeOf(response: Response): Promise<SyncEnvelope> {
   const parsed = parseSyncEnvelope(await response.json());
   if (!parsed.ok) {
@@ -253,6 +273,39 @@ it("基于旧同步修订的提交返回冲突，权威文件保持不变", asyn
 
   const readBack = await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope);
   expect(await readBack.json()).toMatchObject({ syncRevision: 1, vault });
+});
+
+it("两个客户端基于同一旧修订并发提交时只有一个成功，失败方不改动权威文件", async () => {
+  service = await start();
+  const other = await pairAnotherClient("第二个扩展");
+  const base = baseEnvelope();
+  const mine = { ...base, vault: { ...vault, recoveryQuestion: "客户端甲" } };
+  const theirs = { ...base, vault: { ...vault, recoveryQuestion: "客户端乙" } };
+
+  const [first, second] = await Promise.all([
+    putEnvelopeAs(service, token, mine),
+    putEnvelopeAs(service, other, theirs),
+  ]);
+
+  expect([first.status, second.status].sort()).toEqual([200, 409]);
+  const rejected = first.status === 409 ? first : second;
+  expect(await rejected.json()).toEqual({
+    code: "sync-conflict",
+    expectedSyncRevision: 0,
+    currentSyncRevision: 1,
+  });
+
+  const winner = first.status === 200 ? mine.vault : theirs.vault;
+  expect(JSON.parse(await readFile(vaultPath, "utf8"))).toEqual(winner);
+  expect(JSON.parse(await readFile(path.join(userDataDir, "sync-state.json"), "utf8"))).toEqual({
+    syncRevision: 1,
+    authRevision: 0,
+  });
+  expect((await readdir(userDataDir)).sort()).toEqual([
+    "paired-clients.json",
+    "sync-state.json",
+    "vault.json",
+  ]);
 });
 
 it("拒绝认证修订回退的提交，避免掩盖之后的 PIN 失效通知", async () => {

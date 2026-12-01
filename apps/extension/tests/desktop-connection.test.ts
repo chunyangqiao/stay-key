@@ -322,7 +322,7 @@ it("submits a vault and advances the cached revision on success", async () => {
   expect(connection.getState().syncRevision).toBe(2);
 });
 
-it("reports a conflict and refreshes the cache to the latest revision", async () => {
+it("reports a conflict with both revisions and has refreshed the cache before returning", async () => {
   const first = await encryptedEnvelope("123456", [], 1);
   const service = await startTestService(undefined, first);
   const credentials = memoryCredentialStore();
@@ -343,7 +343,118 @@ it("reports a conflict and refreshes the cache to the latest revision", async ()
     ok: false,
     reason: "conflict",
   });
-  await vi.waitFor(() => expect(cache.stored()?.envelope.syncRevision).toBe(2));
+  expect(connection.getState().conflict).toEqual({
+    expectedSyncRevision: 1,
+    currentSyncRevision: 2,
+  });
+  expect(cache.stored()?.envelope.syncRevision).toBe(2);
+  expect(connection.getState().syncRevision).toBe(2);
+});
+
+it("rejects a 409 whose body is not a sync conflict instead of guessing revisions", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore();
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    serviceUrl: service.url,
+    fetch: async (input, init) => {
+      const response = await fetch(input, init);
+      return init?.method === "PUT" && response.status === 409
+        ? new Response("not an envelope error", { status: 409 })
+        : response;
+    },
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await connection.pair("ABCD2345");
+  await vi.waitFor(() => expect(connection.getState().status).toBe("connected"));
+
+  service.setEnvelope({ ...first, syncRevision: 2 }, { broadcast: false });
+  await expect(connection.submit(first.vault)).resolves.toEqual({
+    ok: false,
+    reason: "unavailable",
+  });
+  expect(connection.getState().conflict).toBeUndefined();
+});
+
+it("clears a stale conflict when re-pairing to another Desktop", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore();
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    serviceUrl: service.url,
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await connection.pair("ABCD2345");
+  await vi.waitFor(() => expect(connection.getState().status).toBe("connected"));
+
+  service.setEnvelope({ ...first, syncRevision: 2 }, { broadcast: false });
+  await connection.submit(first.vault);
+  expect(connection.getState().conflict).toBeDefined();
+
+  await expect(connection.pair("ABCD2345")).resolves.toEqual({ ok: true });
+  expect(connection.getState().conflict).toBeUndefined();
+});
+
+it("keeps the conflict visible until a submit succeeds", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore();
+  const cache = memoryCacheStore();
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await connection.pair("ABCD2345");
+  await vi.waitFor(() => expect(cache.stored()?.envelope).toEqual(first));
+
+  service.setEnvelope({ ...first, syncRevision: 2 }, { broadcast: false });
+  await connection.submit(first.vault);
+  expect(connection.getState().conflict).toEqual({
+    expectedSyncRevision: 1,
+    currentSyncRevision: 2,
+  });
+
+  const latest = service.currentEnvelope();
+  if (latest === undefined) {
+    throw new Error("expected the service to hold an envelope");
+  }
+  await expect(connection.submit(latest.vault)).resolves.toMatchObject({ ok: true });
+  expect(connection.getState().conflict).toBeUndefined();
+});
+
+it("clears the conflict after an explicit refresh reaches the current revision", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore();
+  const cache = memoryCacheStore();
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await connection.pair("ABCD2345");
+  await vi.waitFor(() => expect(cache.stored()?.envelope).toEqual(first));
+
+  service.setEnvelope({ ...first, syncRevision: 2 }, { broadcast: false });
+  await connection.submit(first.vault);
+  expect(connection.getState().conflict).toBeDefined();
+
+  await connection.ensureConnected();
+  expect(connection.getState().conflict).toBeUndefined();
+  expect(connection.getState().syncRevision).toBe(2);
 });
 
 it("reports authChanged to the envelope consumer when the authentication revision rises", async () => {

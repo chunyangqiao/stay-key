@@ -6,6 +6,8 @@ import { Button } from "./ui/button";
 
 import type { SyncStatus } from "../client";
 
+const CONFLICT_NOTICE = "保险库已在其他客户端更新，请刷新后重试。";
+
 function cacheTime(cachedAt: number): string {
   return new Date(cachedAt).toLocaleString("zh-CN", { hour12: false });
 }
@@ -30,6 +32,7 @@ export function SyncStatusBanner() {
   }
 
   const offline = sync.status === "disconnected";
+  const conflicted = sync.conflict !== undefined;
 
   const refresh = async () => {
     if (!client.refreshSync) {
@@ -45,29 +48,42 @@ export function SyncStatusBanner() {
     }
   };
 
-  return (
-    <div
-      role="status"
-      className="flex shrink-0 items-center gap-2 border-b border-border bg-secondary/60 px-4 py-2 text-meta text-muted-foreground"
+  const refreshButton = client.refreshSync ? (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      className="h-6 shrink-0 gap-1 px-2 text-meta"
+      disabled={refreshing}
+      onClick={() => void refresh()}
     >
-      <span className="min-w-0 flex-1 truncate">
-        {statusLabel(sync.status)}
-        {sync.readOnly ? " · 只读" : ""}
-        {sync.cachedAt !== undefined ? ` · 最近缓存 ${cacheTime(sync.cachedAt)}` : ""}
-      </span>
-      {offline && client.refreshSync ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-6 shrink-0 gap-1 px-2 text-meta"
-          disabled={refreshing}
-          onClick={() => void refresh()}
+      <RefreshCw className="size-3" aria-hidden />
+      刷新
+    </Button>
+  ) : null;
+
+  return (
+    <>
+      {conflicted ? (
+        <div
+          role="status"
+          className="flex shrink-0 items-center gap-2 border-b border-border bg-card px-4 py-2 text-meta text-destructive"
         >
-          <RefreshCw className="size-3" aria-hidden />
-          刷新
-        </Button>
+          <span className="min-w-0 flex-1">{CONFLICT_NOTICE}</span>
+          {refreshButton}
+        </div>
       ) : null}
-    </div>
+      <div
+        role="status"
+        className="flex shrink-0 items-center gap-2 border-b border-border bg-secondary/60 px-4 py-2 text-meta text-muted-foreground"
+      >
+        <span className="min-w-0 flex-1 truncate">
+          {statusLabel(sync.status)}
+          {sync.readOnly ? " · 只读" : ""}
+          {sync.cachedAt !== undefined ? ` · 最近缓存 ${cacheTime(sync.cachedAt)}` : ""}
+        </span>
+        {offline && !conflicted ? refreshButton : null}
+      </div>
+    </>
   );
 }

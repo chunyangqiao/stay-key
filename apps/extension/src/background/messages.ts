@@ -144,11 +144,12 @@ function syncStatus(): SyncStatus {
 
 function syncState(): StayKeyState["sync"] {
   const status = syncStatus();
-  const { cachedAt } = activeConnection.getState();
+  const { cachedAt, conflict } = activeConnection.getState();
   return {
     status,
     readOnly: status === "connecting" || status === "disconnected",
     ...(cachedAt === undefined ? {} : { cachedAt }),
+    ...(conflict === undefined ? {} : { conflict }),
   };
 }
 

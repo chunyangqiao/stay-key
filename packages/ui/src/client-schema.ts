@@ -1,5 +1,5 @@
 import { vaultEntrySchema, vaultSettingsSchema } from "@stay-key/core";
-import { MIGRATION_SOURCES } from "@stay-key/protocol";
+import { MIGRATION_SOURCES, syncConflictSchema } from "@stay-key/protocol";
 import { z } from "zod";
 
 import { MIGRATION_FAILURE_REASONS } from "./client";
@@ -89,6 +89,7 @@ export const stayKeyStateSchema = z.object({
     status: z.enum(["local-only", "unpaired", "connecting", "connected", "disconnected"]),
     readOnly: z.boolean().optional(),
     cachedAt: z.number().optional(),
+    conflict: syncConflictSchema.optional(),
   }),
   pairing: pairingStateSchema.optional(),
   migration: migrationStateSchema.optional(),

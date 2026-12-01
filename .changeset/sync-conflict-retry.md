@@ -1,0 +1,5 @@
+---
+"stay-key": patch
+---
+
+Make sync conflicts explicit and recoverable in the client. The Extension finishes pulling the newest encrypted envelope before it reports a conflict, so a retry never runs against a stale base, and a 409 whose body is not a `sync-conflict` is rejected rather than guessed at. The shared sync banner shows a conflict notice with a refresh action on every screen while keeping the connection status visible, and the entry editor keeps the draft and labels its submit action as a retry, so the user re-applies their edit on top of the refreshed vault instead of overwriting another client's change. An edit whose entry another client deleted is now refused with an explanation instead of silently discarding the edit and reporting success. The notice clears once a write succeeds, an explicit refresh reaches the current revision, or the client re-pairs. Desktop's compare-and-swap is unchanged: it still accepts only a matching revision, and a concurrent second writer on the same base revision gets a stable conflict without touching the authoritative vault or sync-state files.

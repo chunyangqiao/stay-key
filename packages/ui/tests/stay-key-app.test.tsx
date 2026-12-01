@@ -349,6 +349,96 @@ it("shows a persistent read-only banner with cache time and refresh while Deskto
   await waitFor(() => expect(client.refreshSync).toHaveBeenCalledTimes(1));
 });
 
+it("shows a sync conflict notice with a refresh action while connected", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    sync: {
+      status: "connected",
+      conflict: { expectedSyncRevision: 1, currentSyncRevision: 2 },
+    },
+  });
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByText(/保险库已在其他客户端更新/)).toBeTruthy();
+  expect(screen.getByText(/请刷新后重试/)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+  await waitFor(() => expect(client.refreshSync).toHaveBeenCalledTimes(1));
+});
+
+it("labels the entry submit action as a retry while a sync conflict is unresolved", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    sync: {
+      status: "connected",
+      conflict: { expectedSyncRevision: 1, currentSyncRevision: 2 },
+    },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "保存密码" }));
+  fireEvent.change(screen.getByLabelText("网站"), { target: { value: "example.com" } });
+  fireEvent.change(screen.getByLabelText("账号"), { target: { value: "alice" } });
+  fireEvent.change(screen.getByLabelText("密码"), { target: { value: "secret" } });
+
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+
+  expect(await screen.findByText("example.com")).toBeTruthy();
+  expect(client.saveEntries).toHaveBeenCalledWith(
+    [expect.objectContaining({ host: "example.com", username: "alice", password: "secret" })],
+    expect.any(String),
+  );
+});
+
+it("refuses to save an edit whose entry another client deleted", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    entries: [
+      {
+        id: "entry-1",
+        host: "example.com",
+        username: "alice",
+        password: "secret",
+        tags: [],
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+    sync: { status: "connected" },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /example\.com/ }));
+  fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+  fireEvent.change(screen.getByLabelText("密码"), { target: { value: "new-secret" } });
+
+  await client.saveEntries([], "session-1");
+  vi.mocked(client.saveEntries).mockClear();
+
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+  expect(await screen.findByText(/已在其他客户端删除/)).toBeTruthy();
+  expect(client.saveEntries).not.toHaveBeenCalled();
+});
+
+it("keeps the offline status visible alongside a conflict notice", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    sync: {
+      status: "disconnected",
+      readOnly: true,
+      conflict: { expectedSyncRevision: 1, currentSyncRevision: 2 },
+    },
+  });
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByText(/Desktop 离线/)).toBeTruthy();
+  expect(screen.getByText(/保险库已在其他客户端更新/)).toBeTruthy();
+  expect(screen.queryByText(/已刷新最新数据/)).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+  await waitFor(() => expect(client.refreshSync).toHaveBeenCalledTimes(1));
+});
+
 it("keeps the connection banner visible while the vault is locked", async () => {
   const client = fakeClient({
     unlocked: false,

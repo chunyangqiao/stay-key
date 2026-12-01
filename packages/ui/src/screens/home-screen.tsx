@@ -104,7 +104,7 @@ function siteLetter(host: string): string {
 export function HomeScreen() {
   const navigate = useNavigate();
   const client = useStayKeyClient();
-  const { entries, activeHost, settings } = useStayKeyState();
+  const { entries, activeHost, settings, sync } = useStayKeyState();
   const readOnly = useReadOnly();
 
   const [query, setQuery] = React.useState("");
@@ -211,6 +211,10 @@ export function HomeScreen() {
     const fields = parseEntryDraft(draft);
     if (!fields) {
       setError("站点、账号和密码都要填。");
+      return;
+    }
+    if (editor.kind === "edit" && !entries.some((entry) => entry.id === editor.entry.id)) {
+      setError("该条目已在其他客户端删除，请重新添加。");
       return;
     }
     setSaving(true);
@@ -395,7 +399,7 @@ export function HomeScreen() {
             <p className="min-h-5 text-micro text-destructive">{error}</p>
 
             <Button type="submit" className="mt-1 w-full" disabled={saving}>
-              {saving ? "保存中…" : "保存"}
+              {saving ? "保存中…" : sync.conflict === undefined ? "保存" : "重试"}
             </Button>
             <Button
               type="button"
