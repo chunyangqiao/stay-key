@@ -196,12 +196,16 @@ export function createVaultSession(
     async setUnlockedSession(
       { dek, vault, payload }: UnlockedVault,
       stamp: number,
+      verify?: () => Promise<boolean>,
     ): Promise<boolean> {
       if (epoch !== stamp) {
         return false;
       }
       const dekRaw = await exportDekRaw(dek);
       return storage.runExclusive(async () => {
+        if (verify !== undefined && !(await verify())) {
+          return false;
+        }
         if (epoch !== stamp) {
           return false;
         }
@@ -218,9 +222,13 @@ export function createVaultSession(
       });
     },
 
-    lock(): Promise<void> {
+    /** Runs after the session is cleared, before another operation can read the stored vault. */
+    lock(afterClear?: () => Promise<void>): Promise<void> {
       invalidate();
-      return storage.runExclusive(() => storage.clear());
+      return storage.runExclusive(async () => {
+        await storage.clear();
+        await afterClear?.();
+      });
     },
 
     checkIdleLock: () => checkActivity(false),

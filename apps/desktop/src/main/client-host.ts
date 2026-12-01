@@ -36,6 +36,7 @@ import type {
   VaultSessionStorage,
   VaultStorage,
 } from "@stay-key/core";
+import type { SyncEnvelope } from "@stay-key/protocol";
 import type { LockReason, StayKeyAppInfo, StayKeyState } from "@stay-key/ui/client";
 
 const requestSchema = z.discriminatedUnion("type", [
@@ -115,6 +116,7 @@ export type ClientHostPorts = {
   pairing?: PairingManager;
   migrations?: MigrationManager;
   envelopes?: EnvelopeStorage;
+  serializeVault?: <T>(action: () => Promise<T>) => Promise<T>;
   withAuthRevisionBump?: <T>(action: () => Promise<T>) => Promise<T>;
   now?(): number;
 };
@@ -205,28 +207,41 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
   ports.pairing?.subscribe(broadcast);
   ports.migrations?.subscribe(broadcast);
 
+  function reportRemoteError(error: unknown): void {
+    console.error("Could not apply the remote vault update.", error);
+  }
+
   let lastAuthRevision = 0;
+  let pendingRemoteEnvelope: SyncEnvelope | undefined;
+
+  async function applyPendingRemoteVault(): Promise<void> {
+    const pending = pendingRemoteEnvelope;
+    if (pending === undefined) {
+      return;
+    }
+    if (session.getState().unlocked) {
+      await session.applyRemoteVault(pending.vault);
+    } else {
+      await session.hydrate();
+    }
+    if (pendingRemoteEnvelope === pending) {
+      pendingRemoteEnvelope = undefined;
+    }
+  }
+
   ports.envelopes?.subscribe((envelope, write) => {
     const authChanged = envelope.authRevision > lastAuthRevision;
     lastAuthRevision = Math.max(lastAuthRevision, envelope.authRevision);
     if (write.local) {
       return;
     }
-    void enqueue(async () => {
-      if (authChanged) {
-        lockReason = undefined;
-        await session.lock();
-        await session.hydrate();
-        return;
-      }
-      if (session.getState().unlocked) {
-        await session.applyRemoteVault(envelope.vault);
-      } else {
-        await session.hydrate();
-      }
-    }).catch((error: unknown) => {
-      console.error("Could not apply the remote vault update.", error);
-    });
+    pendingRemoteEnvelope = envelope;
+    if (authChanged) {
+      // Revoke immediately, including requests already waiting in the host queue.
+      lockReason = undefined;
+      void session.lock().catch(reportRemoteError);
+    }
+    void enqueue(() => serializeVault(applyPendingRemoteVault)).catch(reportRemoteError);
   });
 
   async function lockNow(reason: LockReason): Promise<void> {
@@ -435,8 +450,10 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
         const { security, display } = partitionSettingsUpdate(request.partial);
         let applied = true;
         if (Object.keys(security).length > 0) {
-          applied = await updateVault((_, stillCurrent) =>
-            vaultService.updateVaultSettings(security, stillCurrent),
+          applied = await withCurrentVault(() =>
+            updateVault((_, stillCurrent) =>
+              vaultService.updateVaultSettings(security, stillCurrent),
+            ),
           );
         }
         if (Object.keys(display).length > 0) {
@@ -512,6 +529,32 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
     }
   }
 
+  function serializeVault<T>(action: () => Promise<T>): Promise<T> {
+    return ports.serializeVault ? ports.serializeVault(action) : action();
+  }
+
+  function withCurrentVault<T>(action: () => Promise<T>): Promise<T> {
+    return serializeVault(async () => {
+      await applyPendingRemoteVault();
+      return action();
+    });
+  }
+
+  function runRequest(request: ClientRequest): Promise<ClientResult> {
+    switch (request.type) {
+      case "hydrate":
+      case "create-vault":
+      case "unlock-pin":
+      case "unlock-recovery":
+      case "save-entries":
+      case "reset-pin":
+      case "update-recovery":
+        return withCurrentVault(() => dispatch(request));
+      default:
+        return dispatch(request);
+    }
+  }
+
   return {
     handle(payload) {
       const parsed = requestSchema.safeParse(payload);
@@ -527,7 +570,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
             : enqueue;
       return run(async () => {
         try {
-          const result = await dispatch(request);
+          const result = await runRequest(request);
           revision += 1;
           return { ok: true, state: snapshot(), result, revision };
         } catch (error) {

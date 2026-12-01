@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { clearStagedAppPath } from "../src/paths";
+import { clearStagedAppPath, panelPaths, stageAppPath } from "../src/paths";
 import { StayKeyApp } from "../src/stay-key-app";
 
 import type { StayKeyClient, StayKeyState } from "../src/client";
@@ -28,6 +28,8 @@ function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
     appInfo: { version: "0.2.0", brandIconUrl: "/icon128.png", smallIconUrl: "/icon48.png" },
     ...initial,
   };
+  let sessionNumber = initial.unlocked ? 1 : 0;
+  const nextSessionId = () => `session-${String(++sessionNumber)}`;
   const listeners = new Set<() => void>();
   const update = (patch: Partial<StayKeyState>) => {
     state = { ...state, ...patch };
@@ -41,15 +43,15 @@ function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
     },
     hydrate: vi.fn(async () => undefined),
     createVault: vi.fn(async () =>
-      update({ hasVault: true, unlocked: true, sessionId: "session-1", lockReason: undefined }),
+      update({ hasVault: true, unlocked: true, sessionId: nextSessionId(), lockReason: undefined }),
     ),
     unlockWithPin: vi.fn<StayKeyClient["unlockWithPin"]>(async (pin) => {
       if (pin !== "123456") return { ok: false, reason: "wrong-secret" };
-      update({ unlocked: true, sessionId: "session-1", lockReason: undefined });
+      update({ unlocked: true, sessionId: nextSessionId(), lockReason: undefined });
       return { ok: true };
     }),
     unlockWithRecoveryAnswer: vi.fn<StayKeyClient["unlockWithRecoveryAnswer"]>(async () => {
-      update({ unlocked: true, sessionId: "session-1", lockReason: undefined });
+      update({ unlocked: true, sessionId: nextSessionId(), lockReason: undefined });
       return { ok: true };
     }),
     lock: vi.fn(async () =>
@@ -117,6 +119,22 @@ it("unlocks and clears protected navigation history when locked", async () => {
     clipboardData: { getData: () => "123456" },
   });
   expect(await screen.findByRole("button", { name: "设置" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "设置" })).toBeNull();
+});
+
+it("discards the previous session's navigation when a new session arrives in the same render", async () => {
+  const client = fakeClient({ unlocked: true });
+  stageAppPath(panelPaths.settings);
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByRole("heading", { name: "设置" })).toBeTruthy();
+
+  act(() => {
+    void client.lock();
+    void client.unlockWithPin("123456");
+  });
+
+  expect(await screen.findByRole("button", { name: "保存密码" })).toBeTruthy();
   expect(screen.queryByRole("heading", { name: "设置" })).toBeNull();
 });
 

@@ -11,9 +11,19 @@ export function installRuntime() {
   const listeners = new Set<MessageListener>();
   let local: Record<string, unknown> = {};
   let session: Record<string, unknown> = {};
+  const locks = new Map<string, Promise<unknown>>();
   vi.stubGlobal("navigator", {
     clipboard: { writeText: vi.fn(async () => undefined), readText: vi.fn(async () => "") },
-    locks: { request: <T>(_name: string, action: () => Promise<T>) => action() },
+    locks: {
+      request<T>(name: string, action: () => Promise<T>): Promise<T> {
+        const next = (locks.get(name) ?? Promise.resolve()).then(action);
+        locks.set(
+          name,
+          next.catch(() => undefined),
+        );
+        return next;
+      },
+    },
   });
   vi.stubGlobal("chrome", {
     storage: {
@@ -63,7 +73,7 @@ export function installRuntime() {
   return { local: () => local };
 }
 
-export async function pairedClient(serviceUrl: string) {
+export async function connectClient(serviceUrl: string) {
   const { createChromeDesktopConnection } =
     await import("../src/shared/sync/chrome-desktop-connection");
   const { createChromeDesktopMigration } =
@@ -75,6 +85,12 @@ export async function pairedClient(serviceUrl: string) {
   const unsubscribe = registerVaultMessages({ connection, migration });
   const client = createChromeStayKeyClient();
   await client.hydrate();
-  await expect(client.pairDesktop?.("ABCD2345")).resolves.toEqual({ ok: true });
   return { client, connection, unsubscribe };
+}
+
+export async function pairedClient(serviceUrl: string) {
+  const paired = await connectClient(serviceUrl);
+  const { client } = paired;
+  await expect(client.pairDesktop?.("ABCD2345")).resolves.toEqual({ ok: true });
+  return paired;
 }

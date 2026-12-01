@@ -221,6 +221,36 @@ it("refreshes the cache and reports the envelope when Desktop publishes an updat
   expect(connection.getState()).toMatchObject({ syncRevision: 2, authRevision: 1 });
 });
 
+it("retries a snapshot deferred during migration even if Desktop has no newer revision", async () => {
+  const envelope = await encryptedEnvelope("123456");
+  const service = await startTestService(undefined, envelope);
+  const credentials = memoryCredentialStore(grantedCredential);
+  const cache = memoryCacheStore();
+  const pending = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+    onEnvelope: async () => false,
+  });
+  connections.push(pending);
+  await pending.init();
+  await vi.waitFor(() => expect(cache.stored()?.envelope).toEqual(envelope));
+  pending.stop();
+
+  const apply = vi.fn(async () => true);
+  const restarted = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+    onEnvelope: apply,
+  });
+  connections.push(restarted);
+  await restarted.init();
+
+  await vi.waitFor(() => expect(apply).toHaveBeenCalledWith(envelope, { authChanged: true }));
+  await vi.waitFor(() => expect(restarted.hasPendingAuthChange()).toBe(false));
+});
+
 it("restores the cached envelope timestamp after a worker restart while Desktop is offline", async () => {
   const envelope = await encryptedEnvelope("123456", [], 7);
   const credentials = memoryCredentialStore(grantedCredential);
@@ -525,12 +555,13 @@ it("does not treat the echo of its own auth-bumping submit as a remote credentia
 
   release();
   await expect(submitting).resolves.toMatchObject({ ok: true });
-  expect(reported).toHaveLength(0);
+  await connection.ensureConnected();
+  expect(reported).toEqual([{ syncRevision: 2, authChanged: false }]);
   expect(connection.getState()).toMatchObject({ syncRevision: 2, authRevision: 2 });
 
   service.setEnvelope({ ...first, syncRevision: 3, authRevision: 3 });
-  await vi.waitFor(() => expect(reported).toHaveLength(1));
-  expect(reported[0]).toEqual({ syncRevision: 3, authChanged: true });
+  await vi.waitFor(() => expect(reported).toHaveLength(2));
+  expect(reported[1]).toEqual({ syncRevision: 3, authChanged: true });
 });
 
 it("discards a stale fetch response overtaken by a newer submit", async () => {

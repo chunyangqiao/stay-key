@@ -4,11 +4,12 @@ import { toast } from "sonner";
 
 import { SyncStatusBanner } from "./components/sync-status-banner";
 import { useIdleLock } from "./hooks/use-idle-lock";
-import { entryPathForRegion, sessionRegion } from "./paths";
+import { clearStagedAppPath, entryPathForRegion, sessionRegion } from "./paths";
 import { PanelRoutes } from "./routes";
 import { StayKeyProvider, useStayKeyClient, useStayKeyState } from "./state";
 
 import type { StayKeyClient } from "./client";
+import type { SessionRegion } from "./paths";
 
 function LoadingScreen() {
   return (
@@ -43,14 +44,31 @@ function AppPathWatcher({ onChange }: { onChange: (path: string) => void }) {
   return null;
 }
 
+function SessionRouter({
+  region,
+  onAppPathChange,
+}: {
+  region: SessionRegion;
+  onAppPathChange?: (path: string) => void;
+}) {
+  const [entryPath] = React.useState(() => entryPathForRegion(region));
+  React.useLayoutEffect(() => {
+    if (region === "app") {
+      clearStagedAppPath();
+    }
+  }, [region]);
+  return (
+    <MemoryRouter initialEntries={[entryPath]}>
+      {onAppPathChange ? <AppPathWatcher onChange={onAppPathChange} /> : null}
+      <PanelRoutes />
+    </MemoryRouter>
+  );
+}
+
 function HydratedApp({ onAppPathChange }: { onAppPathChange?: (path: string) => void }) {
   const client = useStayKeyClient();
-  const { hydrated, hasVault, unlocked, sync } = useStayKeyState();
+  const { hydrated, hasVault, unlocked, sessionId, sync } = useStayKeyState();
   const region = sessionRegion(sync.status, hasVault, unlocked);
-  const entryPath = React.useMemo(
-    () => (hydrated ? entryPathForRegion(region) : undefined),
-    [hydrated, region],
-  );
 
   useIdleLock();
 
@@ -58,7 +76,7 @@ function HydratedApp({ onAppPathChange }: { onAppPathChange?: (path: string) => 
     void client.hydrate().catch(() => toast.message("无法读取保险库，请重新打开侧栏。"));
   }, [client]);
 
-  if (!hydrated || !entryPath) {
+  if (!hydrated) {
     return <LoadingScreen />;
   }
 
@@ -66,10 +84,11 @@ function HydratedApp({ onAppPathChange }: { onAppPathChange?: (path: string) => 
     <main className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
       <div className="mx-auto flex h-full w-full max-w-app flex-col overflow-hidden">
         <SyncStatusBanner />
-        <MemoryRouter key={region} initialEntries={[entryPath]}>
-          {onAppPathChange ? <AppPathWatcher onChange={onAppPathChange} /> : null}
-          <PanelRoutes />
-        </MemoryRouter>
+        <SessionRouter
+          key={sessionId ?? region}
+          region={region}
+          onAppPathChange={onAppPathChange}
+        />
       </div>
     </main>
   );

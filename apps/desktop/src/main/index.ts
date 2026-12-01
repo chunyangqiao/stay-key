@@ -87,7 +87,6 @@ async function start(): Promise<void> {
   const syncedVaultStorage = createSyncedVaultStorage({
     storage: envelopeStorage,
     vaultStorage,
-    serialize,
   });
   const migrations = createMigrationManager({
     storage: envelopeStorage,
@@ -137,6 +136,7 @@ async function start(): Promise<void> {
     pairing,
     migrations,
     envelopes: envelopeStorage,
+    serializeVault: serialize,
     withAuthRevisionBump: (action) => syncedVaultStorage.withAuthRevisionBump(action),
   });
   ipcMain.handle(CLIENT_REQUEST_CHANNEL, (_event, payload: unknown) => host.handle(payload));

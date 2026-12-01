@@ -11,29 +11,26 @@ export type SyncedVaultStorage = VaultStorage & {
 export type SyncedVaultStorageOptions = {
   storage: EnvelopeStorage;
   vaultStorage: VaultStorage;
-  serialize: <T>(action: () => Promise<T>) => Promise<T>;
 };
 
-/** Every write commits the next envelope and notifies subscribers; wrap credential changes in withAuthRevisionBump. */
+/** The caller must serialize each read/modify/write with the sync service. */
 export function createSyncedVaultStorage(options: SyncedVaultStorageOptions): SyncedVaultStorage {
-  const { storage, vaultStorage, serialize } = options;
+  const { storage, vaultStorage } = options;
   let bumpAuthRevision = false;
 
   return {
     read: () => vaultStorage.read(),
     clear: () => vaultStorage.clear(),
-    write(vault: PersistedVault) {
-      return serialize(async () => {
-        const current = await storage.read();
-        const bump = bumpAuthRevision || current === undefined;
-        const envelope: SyncEnvelope = {
-          protocolVersion: SYNC_PROTOCOL_VERSION,
-          syncRevision: (current?.syncRevision ?? 0) + 1,
-          authRevision: (current?.authRevision ?? 0) + (bump ? 1 : 0),
-          vault,
-        };
-        await storage.write(envelope, { local: true });
-      });
+    async write(vault: PersistedVault) {
+      const current = await storage.read();
+      const bump = bumpAuthRevision || current === undefined;
+      const envelope: SyncEnvelope = {
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        syncRevision: (current?.syncRevision ?? 0) + 1,
+        authRevision: (current?.authRevision ?? 0) + (bump ? 1 : 0),
+        vault,
+      };
+      await storage.write(envelope, { local: true });
     },
     async withAuthRevisionBump(action) {
       bumpAuthRevision = true;
