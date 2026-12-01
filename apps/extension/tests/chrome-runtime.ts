@@ -1,5 +1,7 @@
 import { expect, vi } from "vitest";
 
+import { createWebLocksStub } from "./web-locks-stub";
+
 type MessageListener = (
   message: unknown,
   sender: unknown,
@@ -11,19 +13,9 @@ export function installRuntime() {
   const listeners = new Set<MessageListener>();
   let local: Record<string, unknown> = {};
   let session: Record<string, unknown> = {};
-  const locks = new Map<string, Promise<unknown>>();
   vi.stubGlobal("navigator", {
     clipboard: { writeText: vi.fn(async () => undefined), readText: vi.fn(async () => "") },
-    locks: {
-      request<T>(name: string, action: () => Promise<T>): Promise<T> {
-        const next = (locks.get(name) ?? Promise.resolve()).then(action);
-        locks.set(
-          name,
-          next.catch(() => undefined),
-        );
-        return next;
-      },
-    },
+    locks: createWebLocksStub(),
   });
   vi.stubGlobal("chrome", {
     storage: {
