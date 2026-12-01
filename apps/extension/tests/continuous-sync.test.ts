@@ -1,10 +1,11 @@
 import { once } from "node:events";
 
+import { createVaultService, resetPinVault, updateRecoveryVault } from "@stay-key/core";
 import { SYNC_SERVICE_PATHS } from "@stay-key/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
-import { installRuntime, pairedClient } from "./chrome-runtime";
+import { connectClient, installRuntime, pairedClient } from "./chrome-runtime";
 import {
   encryptedEnvelope,
   remoteUpdate,
@@ -13,6 +14,7 @@ import {
 } from "./desktop-service-harness";
 
 import type { VaultEntry } from "@stay-key/core";
+import type { SyncEnvelope } from "@stay-key/protocol";
 
 const ENTRY: VaultEntry = {
   id: "entry-1",
@@ -66,6 +68,19 @@ async function unlockedClient(serviceUrl: string) {
     throw new Error("expected an unlocked session");
   }
   return { ...paired, sessionId };
+}
+
+async function openSnapshot(envelope: SyncEnvelope) {
+  const reader = createVaultService({
+    read: async () => envelope.vault,
+    async write() {},
+    async clear() {},
+  });
+  const unlocked = await reader.unlockWithPin("123456");
+  if (!unlocked.ok) {
+    throw new Error("expected the original PIN to unlock");
+  }
+  return unlocked;
 }
 
 it("连接状态下保存条目会提交到 Desktop 并更新会话与缓存", async () => {
@@ -124,36 +139,138 @@ it("提交冲突时明确失败并刷新最新数据，重试成功", async () =
   }
 });
 
-it("冲突源于远端 PIN 变更时，刷新后仍清除本地解锁会话", async () => {
+it("两端同时更改 PIN 时，Extension 废弃旧会话，重启后必须用胜出的 PIN 解锁", async () => {
   installRuntime();
   const envelope = await encryptedEnvelope("123456", [ENTRY]);
   const service = await startTestService(undefined, envelope);
+  const { dek } = await openSnapshot(envelope);
+  const vault = await resetPinVault({ dek, vault: envelope.vault, pin: "654321" });
   const { client, connection, unsubscribe, sessionId } = await unlockedClient(service.url);
   try {
-    service.setEnvelope({ ...envelope, syncRevision: 2, authRevision: 2 }, { broadcast: false });
+    service.setEnvelope(
+      { ...envelope, vault, syncRevision: 2, authRevision: 2 },
+      { broadcast: false },
+    );
 
-    await expect(client.saveEntries([ENTRY], sessionId)).rejects.toThrow(/其他客户端更新/);
+    await expect(client.resetPin("333333")).rejects.toThrow(/其他客户端更新/);
     await vi.waitFor(() => expect(client.getSnapshot().unlocked).toBe(false));
-    expect(client.getSnapshot().hasVault).toBe(true);
     expect(client.getSnapshot().entries).toEqual([]);
+    await expect(client.isAuthorized(sessionId)).resolves.toBe(false);
   } finally {
     unsubscribe();
     connection.stop();
   }
+
+  vi.resetModules();
+  const restarted = await connectClient(service.url);
+  try {
+    expect(restarted.client.getSnapshot()).toMatchObject({
+      hasVault: true,
+      unlocked: false,
+      entries: [],
+    });
+    await expect(restarted.client.unlockWithPin("123456")).resolves.toMatchObject({ ok: false });
+    await expect(restarted.client.unlockWithPin("654321")).resolves.toEqual({ ok: true });
+    expect(restarted.client.getSnapshot().entries).toEqual([ENTRY]);
+  } finally {
+    restarted.unsubscribe();
+    restarted.connection.stop();
+  }
 });
 
-it("远端认证修订提升后清除本地解锁会话", async () => {
+it("收到认证修订通知便锁定，等待下载时拒绝旧 PIN，锁定后仍应用快照", async () => {
   installRuntime();
+  const request = fetch;
+  let release = () => {};
+  const download = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let delayDownload = false;
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (delayDownload && String(input).endsWith(SYNC_SERVICE_PATHS.envelope)) {
+      await download;
+    }
+    return request(input, init);
+  });
   const envelope = await encryptedEnvelope("123456", [ENTRY]);
   const service = await startTestService(undefined, envelope);
-  const { client, connection, unsubscribe } = await unlockedClient(service.url);
+  const latest = await remoteUpdate(envelope, "123456", [REMOTE_ENTRY], 2);
+  const { dek } = await openSnapshot(latest);
+  const vault = await updateRecoveryVault({
+    dek,
+    vault: latest.vault,
+    recoveryQuestion: "新的安全问题",
+    recoveryAnswer: "new-answer-1",
+  });
+  const { client, connection, unsubscribe, sessionId } = await unlockedClient(service.url);
   try {
-    service.setEnvelope({ ...envelope, syncRevision: 2, authRevision: 2 });
+    delayDownload = true;
+    service.setEnvelope({ ...latest, vault, authRevision: 2 });
     await vi.waitFor(() => expect(client.getSnapshot().unlocked).toBe(false));
-    expect(client.getSnapshot().hasVault).toBe(true);
     expect(client.getSnapshot().entries).toEqual([]);
-    await expect(client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
+    await expect(client.isAuthorized(sessionId)).resolves.toBe(false);
+    await expect(client.unlockWithPin("123456")).resolves.toMatchObject({ ok: false });
   } finally {
+    connection.stop();
+    unsubscribe();
+  }
+
+  vi.resetModules();
+  const restarted = await connectClient(service.url);
+  try {
+    await expect(restarted.client.unlockWithPin("123456")).resolves.toMatchObject({ ok: false });
+
+    release();
+    await vi.waitFor(() =>
+      expect(restarted.client.getSnapshot().recoveryQuestion).toBe("新的安全问题"),
+    );
+    expect(restarted.client.getSnapshot().unlocked).toBe(false);
+    await expect(restarted.client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
+    expect(restarted.client.getSnapshot().entries).toEqual([REMOTE_ENTRY]);
+  } finally {
+    release();
+    restarted.unsubscribe();
+    restarted.connection.stop();
+  }
+});
+
+it("等待普通条目提交返回时，Extension 仍会处理远端认证变更", async () => {
+  installRuntime();
+  const request = fetch;
+  let uploadStarted = () => {};
+  const started = new Promise<void>((resolve) => {
+    uploadStarted = resolve;
+  });
+  let releaseUpload = () => {};
+  const upload = new Promise<void>((resolve) => {
+    releaseUpload = resolve;
+  });
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "PUT") {
+      uploadStarted();
+      await upload;
+    }
+    return request(input, init);
+  });
+  const envelope = await encryptedEnvelope("123456", [ENTRY]);
+  const service = await startTestService(undefined, envelope);
+  const { dek } = await openSnapshot(envelope);
+  const vault = await resetPinVault({ dek, vault: envelope.vault, pin: "654321" });
+  const { client, connection, unsubscribe, sessionId } = await unlockedClient(service.url);
+
+  const saving = client.saveEntries([REMOTE_ENTRY], sessionId);
+  const rejected = expect(saving).rejects.toThrow(/其他客户端更新/);
+  try {
+    await started;
+    service.setEnvelope({ ...envelope, vault, syncRevision: 2, authRevision: 2 });
+    await vi.waitFor(() => expect(client.getSnapshot().unlocked).toBe(false));
+    expect(client.getSnapshot().entries).toEqual([]);
+    releaseUpload();
+    await rejected;
+    await expect(client.unlockWithPin("654321")).resolves.toEqual({ ok: true });
+    expect(client.getSnapshot().entries).toEqual([ENTRY]);
+  } finally {
+    releaseUpload();
     unsubscribe();
     connection.stop();
   }

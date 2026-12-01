@@ -3,9 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { createVaultService, encryptVaultPayload } from "@stay-key/core";
+import { createVaultService, encryptVaultPayload, resetPinVault } from "@stay-key/core";
 import { SYNC_SERVICE_PATHS, parseSyncEnvelope } from "@stay-key/protocol";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { writeFileAtomic } from "@/main/atomic-file";
@@ -21,7 +21,8 @@ import { createFileVaultStorage } from "@/main/vault-storage";
 
 import { createTestProtector, hostPorts, onboarding } from "./helpers";
 
-import type { ClientHost } from "@/main/client-host";
+import type { ClientHost, ClientHostPorts } from "@/main/client-host";
+import type { PreferencesStorage } from "@/main/preferences-storage";
 import type { SyncService } from "@/main/sync-service";
 import type { VaultEntry } from "@stay-key/core";
 import type { SyncEnvelope } from "@stay-key/protocol";
@@ -66,7 +67,7 @@ afterEach(async () => {
   await rm(userDataDir, { recursive: true, force: true });
 });
 
-async function startAuthority(): Promise<Authority> {
+async function startAuthority(overrides: Partial<ClientHostPorts> = {}): Promise<Authority> {
   const vaultStorage = createFileVaultStorage(vaultPath);
   const credentials = createFileClientCredentialStore(
     path.join(userDataDir, "paired-clients.json"),
@@ -81,7 +82,6 @@ async function startAuthority(): Promise<Authority> {
   const syncedVaultStorage = createSyncedVaultStorage({
     storage: envelopeStorage,
     vaultStorage,
-    serialize,
   });
   const migrations = createMigrationManager({
     storage: envelopeStorage,
@@ -104,9 +104,11 @@ async function startAuthority(): Promise<Authority> {
     ...hostPorts(userDataDir),
     vaultStorage: syncedVaultStorage,
     envelopes: envelopeStorage,
+    serializeVault: serialize,
     withAuthRevisionBump: (action) => syncedVaultStorage.withAuthRevisionBump(action),
     pairing,
     migrations,
+    ...overrides,
   });
   const code = pairing.createCode();
   if (!code.ok) {
@@ -222,6 +224,27 @@ async function readOnlyService() {
   });
 }
 
+function blockPreferenceUpdate() {
+  let start = () => {};
+  const started = new Promise<void>((resolve) => {
+    start = resolve;
+  });
+  let release = () => {};
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const storage = hostPorts(userDataDir).preferences;
+  const preferences: PreferencesStorage = {
+    ...storage,
+    async update(patch) {
+      start();
+      await blocked;
+      return storage.update(patch);
+    },
+  };
+  return { preferences, started, release };
+}
+
 it("其他客户端提交版本匹配的快照后，Desktop 已解锁会话直接看到新条目", async () => {
   authority = await startAuthority();
   const sessionId = await unlockedHost(authority);
@@ -246,23 +269,89 @@ it("其他客户端提交版本匹配的快照后，Desktop 已解锁会话直�
 });
 
 it("其他客户端提升认证修订后，Desktop 会话立即锁定并要求重新解锁", async () => {
-  authority = await startAuthority();
+  const { preferences, started, release } = blockPreferenceUpdate();
+  const copySecret = vi.fn(async () => undefined);
+  authority = await startAuthority({ copySecret, preferences });
   const sessionId = await unlockedHost(authority);
   await authority.host.handle({ type: "save-entries", entries: [ENTRY], sessionId });
   const current = await currentEnvelope(authority);
+  const reader = await readOnlyService();
+  const unlocked = await reader.unlockWithPin(onboarding.pin);
+  if (!unlocked.ok) {
+    throw new Error("expected the original PIN to unlock");
+  }
+  const vault = await resetPinVault({ dek: unlocked.dek, vault: current.vault, pin: "654321" });
 
-  const written = await putEnvelope(authority, {
-    ...current,
-    authRevision: current.authRevision + 1,
+  const preference = authority.host.handle({
+    type: "update-settings",
+    partial: { listMaskEnabled: false },
   });
-  expect(written.status).toBe(200);
+  await started;
+  const copy = authority.host.handle({ type: "copy-text", value: ENTRY.password });
+  try {
+    const written = await putEnvelope(authority, {
+      ...current,
+      vault,
+      authRevision: current.authRevision + 1,
+    });
+    expect(written.status).toBe(200);
+  } finally {
+    release();
+  }
+  await preference;
+  await expect(copy).resolves.toMatchObject({ ok: false });
+  expect(copySecret).not.toHaveBeenCalled();
 
   const state = await hostSnapshot(authority.host);
   expect(state.unlocked).toBe(false);
   expect(state.hasVault).toBe(true);
   expect(state.entries).toEqual([]);
-  const relocked = await authority.host.handle({ type: "unlock-pin", pin: onboarding.pin });
-  expect(relocked.ok).toBe(true);
+  await expect(authority.host.handle({ type: "is-authorized", sessionId })).resolves.toMatchObject({
+    result: false,
+  });
+  await expect(
+    authority.host.handle({ type: "unlock-pin", pin: onboarding.pin }),
+  ).resolves.toMatchObject({
+    result: { ok: false },
+  });
+  await expect(authority.host.handle({ type: "unlock-pin", pin: "654321" })).resolves.toMatchObject(
+    {
+      result: { ok: true },
+      state: { entries: [ENTRY] },
+    },
+  );
+});
+
+it("Desktop 用最新的加密快照更改 PIN，即使请求先于远端快照排队", async () => {
+  const { preferences, started, release } = blockPreferenceUpdate();
+  authority = await startAuthority({ preferences });
+  await unlockedHost(authority);
+  const current = await currentEnvelope(authority);
+  const reader = await readOnlyService();
+  const unlocked = await reader.unlockWithPin(onboarding.pin);
+  if (!unlocked.ok) {
+    throw new Error("expected the original PIN to unlock");
+  }
+  const vault = await encryptVaultPayload(unlocked.dek, current.vault, { entries: [ENTRY] });
+
+  const preference = authority.host.handle({
+    type: "update-settings",
+    partial: { listMaskEnabled: false },
+  });
+  await started;
+  const reset = authority.host.handle({ type: "reset-pin", pin: "654321" });
+  try {
+    expect((await putEnvelope(authority, { ...current, vault })).status).toBe(200);
+  } finally {
+    release();
+  }
+  await preference;
+  await expect(reset).resolves.toMatchObject({ result: true });
+  expect(await currentEnvelope(authority)).toMatchObject({ authRevision: 2, syncRevision: 3 });
+  await expect(reader.unlockWithPin("654321")).resolves.toMatchObject({
+    ok: true,
+    payload: { entries: [ENTRY] },
+  });
 });
 
 it("Desktop 重设 PIN 提升认证修订并广播，自身会话保持解锁", async () => {
@@ -285,6 +374,43 @@ it("Desktop 重设 PIN 提升认证修订并广播，自身会话保持解锁", 
   const reader = await readOnlyService();
   await expect(reader.unlockWithPin("654321")).resolves.toMatchObject({ ok: true });
   socket.close();
+});
+
+it("Desktop 更换恢复材料后，锁定期间仍可传输加密快照", async () => {
+  authority = await startAuthority();
+  await unlockedHost(authority);
+
+  await expect(
+    authority.host.handle({
+      type: "update-recovery",
+      question: "新的安全问题",
+      answer: "new-answer-1",
+    }),
+  ).resolves.toMatchObject({ result: true, state: { unlocked: true } });
+  const reader = await readOnlyService();
+  const unlocked = await reader.unlockWithRecoveryAnswer("new-answer-1");
+  if (!unlocked.ok) {
+    throw new Error("expected the updated recovery answer to unlock");
+  }
+  await authority.host.lock("user");
+
+  const current = await currentEnvelope(authority);
+  expect(current).toMatchObject({ authRevision: 2, syncRevision: 2 });
+  const vault = await encryptVaultPayload(unlocked.dek, current.vault, { entries: [ENTRY] });
+  const written = await putEnvelope(authority, { ...current, vault });
+  expect(written.status).toBe(200);
+  expect(await currentEnvelope(authority)).toMatchObject({
+    authRevision: 2,
+    syncRevision: 3,
+    vault,
+  });
+  expect(await hostSnapshot(authority.host)).toMatchObject({ unlocked: false, entries: [] });
+  await expect(
+    authority.host.handle({ type: "unlock-pin", pin: onboarding.pin }),
+  ).resolves.toMatchObject({
+    result: { ok: true },
+    state: { entries: [ENTRY] },
+  });
 });
 
 it("共享空闲锁定设置随信封同步，用户名遮罩只写本地偏好", async () => {

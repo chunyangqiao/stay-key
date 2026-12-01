@@ -1,4 +1,4 @@
-import { chromeVaultSession } from "../session/session-persistence";
+import { chromeSessionStorage, chromeVaultSession } from "../session/session-persistence";
 import { readPersistedVault, writePersistedVault } from "../vault/vault-storage";
 import { readMigrationRecord, writeMigrationRecord } from "./chrome-desktop-migration";
 import {
@@ -15,34 +15,37 @@ import type { SyncEnvelope } from "@stay-key/protocol";
 async function applyEnvelope(
   envelope: SyncEnvelope,
   info: { authChanged: boolean },
-): Promise<void> {
+): Promise<boolean> {
   const record = await readMigrationRecord();
   const current = await readPersistedVault();
   if (record === undefined && current !== undefined) {
-    return;
+    return false;
   }
   if (record !== undefined && record.status !== "completed") {
-    return;
+    return false;
   }
   if (
     !info.authChanged &&
     current !== undefined &&
     vaultFingerprint(current) === vaultFingerprint(envelope.vault)
   ) {
-    return;
+    return true;
   }
-  await writePersistedVault(envelope.vault);
+  const writeVault = () => writePersistedVault(envelope.vault);
+  if (info.authChanged) {
+    await chromeVaultSession.lock(writeVault);
+  } else {
+    await chromeSessionStorage.runExclusive(writeVault);
+  }
   if (record === undefined) {
     await writeMigrationRecord({ status: "completed", source: "desktop" });
   }
-  if (info.authChanged) {
-    await chromeVaultSession.lock();
-    await chromeVaultSession.hydrate();
-  } else if (chromeVaultSession.getState().unlocked) {
+  if (chromeVaultSession.getState().unlocked) {
     await chromeVaultSession.applyRemoteVault(envelope.vault);
   } else {
     await chromeVaultSession.hydrate();
   }
+  return true;
 }
 
 export function createChromeDesktopConnection(serviceUrl?: string) {
@@ -53,6 +56,11 @@ export function createChromeDesktopConnection(serviceUrl?: string) {
     writeCache: writeDesktopSyncCache,
     removeCache: removeDesktopSyncCache,
     onEnvelope: applyEnvelope,
+    async onRemoteAuthChange() {
+      if ((await readMigrationRecord())?.status === "completed") {
+        await chromeVaultSession.lock();
+      }
+    },
     ...(serviceUrl === undefined ? {} : { serviceUrl }),
   });
 }

@@ -11,12 +11,10 @@ import {
   updateRecoveryCredentials,
   updateVaultSettings,
 } from "../vault/vault";
-import { writePersistedVault } from "../vault/vault-storage";
 import { chromeVaultSession } from "./session-persistence";
 
 import type { DesktopConnection } from "../sync/desktop-connection";
 import type { PersistedVault, VaultPayload, VaultSettings } from "@stay-key/core";
-import type { SyncEnvelope } from "@stay-key/protocol";
 
 export async function sessionIsAuthorized(stamp: number): Promise<boolean> {
   return (await chromeVaultSession.runUnlocked(stamp, async () => true)) === true;
@@ -82,8 +80,9 @@ async function commitVault(
   connection: DesktopConnection,
   vault: PersistedVault,
   authChanged: boolean,
-): Promise<SyncEnvelope> {
-  const result = await connection.submit(vault, { authChanged });
+  baseSyncRevision: number,
+): Promise<void> {
+  const result = await connection.submit(vault, { authChanged, baseSyncRevision });
   if (!result.ok) {
     if (result.reason === "conflict") {
       throw new Error("保险库已在其他客户端更新，保存未提交。");
@@ -93,28 +92,22 @@ async function commitVault(
     }
     throw new Error("Desktop 不可用，无法保存，请恢复连接后重试。");
   }
-  await writePersistedVault(result.envelope.vault);
-  return result.envelope;
 }
 
 async function submitSessionUpdate(
   connection: DesktopConnection,
   compute: (active: { dek: CryptoKey; vault: PersistedVault }) => Promise<PersistedVault>,
   authChanged: boolean,
-  apply: (committed: SyncEnvelope, stamp: number) => void,
 ): Promise<boolean> {
   const stamp = chromeVaultSession.stamp();
-  return (
-    (await chromeVaultSession.runUnlocked(stamp, async (active) => {
-      const next = await compute(active);
-      if (!chromeVaultSession.isCurrent(stamp)) {
-        return false;
-      }
-      const committed = await commitVault(connection, next, authChanged);
-      apply(committed, stamp);
-      return true;
-    })) ?? false
-  );
+  const baseSyncRevision = connection.getAppliedSyncRevision();
+  const next = await chromeVaultSession.runUnlocked(stamp, compute);
+  if (next === undefined || !chromeVaultSession.isCurrent(stamp)) {
+    return false;
+  }
+  // A conflict refresh can lock the session or re-decrypt the vault, so it must run outside the session lock.
+  await commitVault(connection, next, authChanged, baseSyncRevision);
+  return true;
 }
 
 export function submitSessionPayload(
@@ -125,7 +118,6 @@ export function submitSessionPayload(
     connection,
     ({ dek, vault }) => encryptVaultPayload(dek, vault, payload),
     false,
-    (committed, stamp) => chromeVaultSession.applyPayload(payload, committed.vault, stamp),
   );
 }
 
@@ -137,7 +129,6 @@ export function submitSessionSettings(
     connection,
     async ({ vault }) => mergeVaultSettings(vault, partial),
     false,
-    (committed, stamp) => chromeVaultSession.applyVault(committed.vault, stamp),
   );
 }
 
@@ -146,7 +137,6 @@ export function submitSessionPin(pin: string, connection: DesktopConnection): Pr
     connection,
     ({ dek, vault }) => resetPinVault({ dek, vault, pin }),
     true,
-    (committed, stamp) => chromeVaultSession.applyVault(committed.vault, stamp),
   );
 }
 
@@ -159,6 +149,5 @@ export function submitSessionRecoveryCredentials(
     connection,
     ({ dek, vault }) => updateRecoveryVault({ dek, vault, recoveryQuestion, recoveryAnswer }),
     true,
-    (committed, stamp) => chromeVaultSession.applyVault(committed.vault, stamp),
   );
 }

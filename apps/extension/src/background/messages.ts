@@ -42,7 +42,9 @@ import {
   chromeDesktopMigration,
   readMigrationRecord,
 } from "@/shared/sync/chrome-desktop-migration";
+import { vaultFingerprint } from "@/shared/sync/vault-fingerprint";
 import { createVault, unlockWithPin, unlockWithRecoveryAnswer } from "@/shared/vault/vault";
+import { readPersistedVault } from "@/shared/vault/vault-storage";
 
 import { readPreferences, writePreferences } from "./preferences";
 
@@ -165,6 +167,9 @@ async function writeMode(): Promise<"local" | "sync"> {
   if (record?.status !== "completed") {
     throw new Error("请先完成迁移，再修改保险库。");
   }
+  if (activeConnection.hasPendingAuthChange()) {
+    throw new Error("请先同步 Desktop 中最新的保险库。");
+  }
   return "sync";
 }
 
@@ -200,11 +205,15 @@ function snapshot(): StayKeyState {
 }
 
 function broadcast(): void {
+  const state = snapshot();
+  if (!state.hydrated) {
+    return;
+  }
   const event: ClientEvent = {
     type: "state",
     channel: CLIENT_MESSAGE_CHANNEL,
     revision,
-    state: snapshot(),
+    state,
   };
   void chrome.runtime.sendMessage(event).catch(() => undefined);
 }
@@ -257,6 +266,14 @@ const revisionedRequests = new Set<ClientRequest["type"]>([
   "retry-migration",
 ]);
 
+async function authUpdatePending(): Promise<boolean> {
+  if (!activeConnection.hasPendingAuthChange()) {
+    return false;
+  }
+  const migration = await readMigrationRecord();
+  return migration?.status === "completed" && activeConnection.hasPendingAuthChange();
+}
+
 async function handle(request: ClientRequest): Promise<ClientResult> {
   if (revisionedRequests.has(request.type)) {
     await allocateRevision();
@@ -278,6 +295,9 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
     }
     case "unlock-pin":
     case "unlock-recovery": {
+      if (await authUpdatePending()) {
+        return { ok: false, reason: "stale-session" };
+      }
       lockReason = undefined;
       const stamp = chromeVaultSession.stamp();
       const unlocked =
@@ -285,7 +305,14 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
           ? await unlockWithPin(request.pin)
           : await unlockWithRecoveryAnswer(request.answer);
       if (unlocked.ok) {
-        const accepted = await chromeVaultSession.setUnlockedSession(unlocked, stamp);
+        const accepted = await chromeVaultSession.setUnlockedSession(unlocked, stamp, async () => {
+          const current = await readPersistedVault();
+          return (
+            current !== undefined &&
+            vaultFingerprint(current) === vaultFingerprint(unlocked.vault) &&
+            !(await authUpdatePending())
+          );
+        });
         return accepted ? { ok: true } : { ok: false, reason: "stale-session" };
       }
       await chromeVaultSession.hydrate();
@@ -355,6 +382,9 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
         : submitSessionRecoveryCredentials(request.question, request.answer, activeConnection);
     }
     case "is-authorized": {
+      if (await authUpdatePending()) {
+        return false;
+      }
       const state = chromeVaultSession.getState();
       return state.unlocked && state.sessionId === request.sessionId;
     }
@@ -370,11 +400,16 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
       return undefined;
     case "refresh-migration":
       await activeMigration.refresh();
+      await syncCompletedMigration(activeConnection);
       return undefined;
     case "retry-migration":
       await activeMigration.retry();
+      await syncCompletedMigration(activeConnection);
       return undefined;
     case "copy-text": {
+      if (await authUpdatePending()) {
+        throw new Error("会话未解锁");
+      }
       const copied = await chromeVaultSession.runUnlocked(
         chromeVaultSession.stamp(),
         async ({ vault }) => {
@@ -402,6 +437,15 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
   }
 }
 
+async function syncCompletedMigration(connection: DesktopConnection): Promise<void> {
+  if (connection.hasPendingAuthChange() && (await readMigrationRecord())?.status === "completed") {
+    await chromeVaultSession.lock();
+    void connection.ensureConnected().catch((error: unknown) => {
+      console.error("Could not reconcile the Desktop vault after migration.", error);
+    });
+  }
+}
+
 export function registerVaultMessages(
   options: { connection?: DesktopConnection; migration?: DesktopMigration } = {},
 ): () => void {
@@ -414,8 +458,9 @@ export function registerVaultMessages(
     await allocateRevision();
     await connection.init();
     preferences = await readPreferences();
-    await chromeVaultSession.hydrate();
     await migration.init();
+    await syncCompletedMigration(connection);
+    await chromeVaultSession.hydrate();
   });
   void initialized.catch((error: unknown) => {
     console.error("Could not initialize the vault message adapter.", error);
