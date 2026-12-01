@@ -293,7 +293,7 @@ it("pairs through the background and restores the connection after a worker rest
   installRuntime();
   const service = await startTestService();
   const { createDesktopConnection } = await import("../src/shared/sync/desktop-connection");
-  const { readDesktopCredential, writeDesktopCredential } =
+  const { readDesktopCredential, removeDesktopCredential, writeDesktopCredential } =
     await import("../src/shared/sync/desktop-credential");
   const { registerVaultMessages } = await import("../src/background/messages");
   const { createChromeStayKeyClient } = await import("../src/shared/stay-key-client");
@@ -302,6 +302,7 @@ it("pairs through the background and restores the connection after a worker rest
     return createDesktopConnection({
       readCredential: readDesktopCredential,
       writeCredential: writeDesktopCredential,
+      clearRevokedPairing: removeDesktopCredential,
       serviceUrl: service.url,
     });
   }

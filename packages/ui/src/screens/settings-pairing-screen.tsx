@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { AppHeader } from "../components/app-header";
 import { DesktopPairingForm } from "../components/desktop-pairing-form";
+import { PairedClientRow } from "../components/paired-client-row";
 import { Screen, ScreenBody, SectionLabel } from "../components/screen";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
 import { Button } from "../components/ui/button";
@@ -13,13 +14,6 @@ import { panelPaths } from "../paths";
 import { useStayKeyClient, useStayKeyState } from "../state";
 
 import type { MigrationDecision, MigrationFailureReason, MigrationState } from "../client";
-
-const PAIRED_AT_FORMAT = new Intl.DateTimeFormat("zh-CN", {
-  month: "numeric",
-  day: "numeric",
-  hour: "2-digit",
-  minute: "2-digit",
-});
 
 const PAIRING_CODE_TTL_MINUTES = Math.round(PAIRING_CODE_TTL_MS / 60_000);
 const MIGRATION_POLL_MS = 2_000;
@@ -351,17 +345,11 @@ export function SettingsPairingScreen() {
         ) : (
           <ul className="mt-2 divide-y divide-border overflow-hidden rounded-xl border border-border bg-background">
             {pairing.clients.map((paired) => (
-              <li
+              <PairedClientRow
                 key={paired.clientId}
-                className="flex items-center justify-between gap-3 px-3 py-2.5"
-              >
-                <span className="min-w-0 truncate text-sm font-medium text-foreground">
-                  {paired.clientName}
-                </span>
-                <span className="shrink-0 text-meta text-muted-foreground">
-                  {PAIRED_AT_FORMAT.format(paired.pairedAt)}
-                </span>
-              </li>
+                paired={paired}
+                canManage={pairing.credentialStorageAvailable}
+              />
             ))}
           </ul>
         )}

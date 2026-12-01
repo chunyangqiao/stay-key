@@ -11,13 +11,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createClientHost } from "@/main/client-host";
 import { createDesktopStayKeyClient } from "@/renderer/stay-key-client";
 
+import { stubDialog } from "./dialog-stub";
 import { hostPorts, loopbackBridge, onboarding } from "./helpers";
 
 import type { ClientHostPorts } from "@/main/client-host";
 
 let tempDir: string;
 
-beforeEach(async () => {
+beforeEach(async ({ onTestFinished }) => {
+  onTestFinished(stubDialog());
   // jsdom's crypto lacks subtle; the real host needs Node's webcrypto.
   vi.stubGlobal("crypto", webcrypto);
   vi.stubGlobal("matchMedia", () => ({

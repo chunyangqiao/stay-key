@@ -42,9 +42,10 @@ export function parseDesktopMigrationRecord(value: unknown): DesktopMigrationRec
 }
 
 export type DesktopMigrationPorts = {
+  runExclusive?<T>(action: () => Promise<T>): Promise<T>;
   readCredential(): Promise<DesktopCredential | undefined>;
   readVault(): Promise<PersistedVault | undefined>;
-  writeVault(vault: PersistedVault): Promise<void>;
+  replaceVault(vault: PersistedVault, record: DesktopMigrationRecord): Promise<void>;
   readBackup(): Promise<PersistedVault | undefined>;
   writeBackup(vault: PersistedVault): Promise<void>;
   readRecord(): Promise<DesktopMigrationRecord | undefined>;
@@ -206,8 +207,10 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
     if (current !== undefined && backup === undefined) {
       await ports.writeBackup(current);
     }
-    await ports.writeVault(parsed.envelope.vault);
-    await complete("desktop");
+    const completed = { status: "completed", source: "desktop" } as const;
+    await ports.replaceVault(parsed.envelope.vault, completed);
+    record = completed;
+    setState(completed);
     await ports.onVaultReplaced?.();
     return true;
   }
@@ -285,27 +288,37 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
   }
 
   function init(): Promise<void> {
-    initializing ??= load().catch(() => {
+    initializing ??= runExclusive(load).catch(() => {
       initializing = undefined;
     });
     return initializing;
   }
 
+  function runExclusive<T>(action: () => Promise<T>): Promise<T> {
+    return ports.runExclusive ? ports.runExclusive(action) : action();
+  }
+
   return {
     init,
     getState: () => state,
-    async start() {
-      await submit();
+    start() {
+      return runExclusive(async () => {
+        record = await recordFromStorage();
+        await submit();
+      });
     },
-    async refresh() {
-      await poll();
+    refresh() {
+      return runExclusive(poll);
     },
-    async retry() {
-      if (state?.status === "pending") {
-        await poll();
-        return;
-      }
-      await submit();
+    retry() {
+      return runExclusive(async () => {
+        record = await recordFromStorage();
+        if (record?.status === "pending") {
+          await poll();
+          return;
+        }
+        await submit();
+      });
     },
     subscribe(listener) {
       listeners.add(listener);

@@ -49,6 +49,9 @@ export type PairedClientSummary = {
   clientId: string;
   clientName: string;
   pairedAt: number;
+  lastConnectedAt?: number;
+  connected: boolean;
+  syncStatus: "no-vault" | "pending" | "up-to-date";
 };
 
 export type PairingState = {
@@ -140,6 +143,8 @@ export type StayKeyClient = {
   resetPin(pin: string): Promise<boolean>;
   updateRecoveryCredentials(question: string, answer: string): Promise<boolean>;
   createPairingCode?(): Promise<CreatePairingCodeResult>;
+  renamePairedClient?(clientId: string, clientName: string, sessionId: string): Promise<void>;
+  revokePairedClient?(clientId: string, sessionId: string): Promise<void>;
   pairDesktop?(code: string): Promise<PairDesktopResult>;
   refreshSync?(): Promise<void>;
   resolveMigration?(decision: MigrationDecision): Promise<boolean>;

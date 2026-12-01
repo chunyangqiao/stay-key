@@ -11,12 +11,9 @@ import {
 import { equalSecrets } from "./secure-equal";
 import { createSerialQueue } from "./serial-queue";
 
-import type {
-  ClientCredentialStore,
-  PairedClient,
-  PairedClientSummary,
-} from "./client-credentials";
+import type { ClientCredentialStore, PairedClient } from "./client-credentials";
 import type { PairingError, PairingUnavailableError, SyncPairingResult } from "@stay-key/protocol";
+import type { PairingState } from "@stay-key/ui/client";
 
 const MAX_PAIRING_CODE_ATTEMPTS = 5;
 const DEFAULT_PAIRED_CLIENT_NAME = "Chrome 扩展";
@@ -24,13 +21,6 @@ const DEFAULT_PAIRED_CLIENT_NAME = "Chrome 扩展";
 export type PairingCode = {
   value: string;
   expiresAt: number;
-};
-
-export type PairingSnapshot = {
-  serviceAvailable: boolean;
-  credentialStorageAvailable: boolean;
-  code?: PairingCode;
-  clients: PairedClientSummary[];
 };
 
 export type CreatePairingCodeResult =
@@ -46,8 +36,14 @@ export type PairingManager = {
   clearCode(): void;
   setServiceAvailable(available: boolean): void;
   redeem(code: string, clientName?: string): Promise<RedeemPairingResult>;
-  snapshot(): PairingSnapshot;
+  renameClient(clientId: string, clientName: string): Promise<boolean>;
+  revokeClient(clientId: string): Promise<boolean>;
+  clientConnected(clientId: string): () => void;
+  recordSync(clientId: string, revision: number): void;
+  setSyncRevision(revision: number | undefined): void;
+  snapshot(): PairingState;
   subscribe(listener: () => void): () => void;
+  subscribeRevocation(listener: (clientId: string) => void): () => void;
 };
 
 export type PairingManagerOptions = {
@@ -72,6 +68,10 @@ export function createPairingManager(options: PairingManagerOptions): PairingMan
   const createCode = options.createCode ?? generatePairingCode;
   const serialize = createSerialQueue();
   const listeners = new Set<() => void>();
+  const revocationListeners = new Set<(clientId: string) => void>();
+  const connections = new Map<string, number>();
+  const syncedRevisions = new Map<string, number>();
+  let syncRevision: number | undefined;
   let active: ActiveCode | undefined;
   let serviceAvailable = true;
   const redeemedCodes = new Set<string>();
@@ -152,18 +152,87 @@ export function createPairingManager(options: PairingManagerOptions): PairingMan
         return { ok: true, client: paired };
       });
     },
+    async renameClient(clientId, clientName) {
+      if (!(await credentials.update(clientId, { clientName }))) {
+        return false;
+      }
+      notify();
+      return true;
+    },
+    async revokeClient(clientId) {
+      if (!(await credentials.remove(clientId))) {
+        return false;
+      }
+      connections.delete(clientId);
+      syncedRevisions.delete(clientId);
+      for (const listener of revocationListeners) {
+        listener(clientId);
+      }
+      notify();
+      return true;
+    },
+    clientConnected(clientId) {
+      connections.set(clientId, (connections.get(clientId) ?? 0) + 1);
+      notify();
+      void (async () => {
+        try {
+          if (await credentials.update(clientId, { lastConnectedAt: now() })) {
+            notify();
+          }
+        } catch (error) {
+          console.error("Could not save paired client connection time.", error);
+        }
+      })();
+      return () => {
+        const count = connections.get(clientId);
+        if (count === undefined) {
+          return;
+        }
+        if (count === 1) {
+          connections.delete(clientId);
+          notify();
+        } else {
+          connections.set(clientId, count - 1);
+        }
+      };
+    },
+    recordSync(clientId, revision) {
+      if ((syncedRevisions.get(clientId) ?? -1) < revision) {
+        syncedRevisions.set(clientId, revision);
+        notify();
+      }
+    },
+    setSyncRevision(revision) {
+      if (syncRevision !== revision) {
+        syncRevision = revision;
+        notify();
+      }
+    },
     snapshot() {
       return {
         serviceAvailable,
         credentialStorageAvailable: credentials.isAvailable(),
         code:
           active === undefined ? undefined : { value: active.value, expiresAt: active.expiresAt },
-        clients: credentials.list(),
+        clients: credentials.list().map((client) => ({
+          ...client,
+          connected: connections.has(client.clientId),
+          syncStatus:
+            syncRevision === undefined
+              ? "no-vault"
+              : syncedRevisions.get(client.clientId) === syncRevision
+                ? "up-to-date"
+                : "pending",
+        })),
       };
     },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    subscribeRevocation(listener) {
+      revocationListeners.add(listener);
+      return () => revocationListeners.delete(listener);
     },
   };
 }

@@ -10,6 +10,7 @@ import type {
   MigrationNotFoundError,
   MigrationSource,
   MigrationStageError,
+  NotPairedError,
   SyncEnvelope,
   SyncMigrationStatus,
 } from "@stay-key/protocol";
@@ -25,7 +26,7 @@ export type MigrationSnapshot = {
 
 export type MigrationStageResult =
   | { ok: true; migrationId: string }
-  | { ok: false; error: MigrationStageError };
+  | { ok: false; error: MigrationStageError | NotPairedError };
 
 export type MigrationResolveResult =
   | { ok: true; status: SyncMigrationStatus }
@@ -37,11 +38,10 @@ export type MigrationEvent =
   | { type: "cancelled" };
 
 export type MigrationManager = {
-  stage(input: {
-    clientId: string;
-    clientName: string;
-    vault: PersistedVault;
-  }): Promise<MigrationStageResult>;
+  stage(
+    input: { clientId: string; clientName: string; vault: PersistedVault },
+    isAuthorized?: () => boolean,
+  ): Promise<MigrationStageResult>;
   resolve(decision: MigrationDecision): Promise<MigrationResolveResult>;
   status(migrationId: string): SyncMigrationStatus | undefined;
   snapshot(): MigrationSnapshot | undefined;
@@ -97,8 +97,11 @@ export function createMigrationManager(options: MigrationManagerOptions): Migrat
   }
 
   return {
-    stage(input) {
+    stage(input, isAuthorized) {
       return serialize(async () => {
+        if (isAuthorized?.() === false) {
+          return { ok: false, error: { code: "not-paired" } };
+        }
         if (pending !== undefined && pending.clientId !== input.clientId) {
           return { ok: false, error: { code: "migration-busy" } };
         }

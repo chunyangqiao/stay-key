@@ -171,8 +171,9 @@ function setup(options: {
   const migration = createDesktopMigration({
     readCredential: async () => options.credential,
     readVault: async () => vault,
-    writeVault: async (next) => {
+    replaceVault: async (next, completed) => {
       vault = next;
+      record = completed;
     },
     readBackup: async () => backup,
     writeBackup: async (next) => {
@@ -399,7 +400,7 @@ it("uses the loopback Desktop service when no URL is supplied", async () => {
   const migration = createDesktopMigration({
     readCredential: async () => credential,
     readVault: async () => legacyVault,
-    writeVault: async () => undefined,
+    replaceVault: async () => undefined,
     readBackup: async () => undefined,
     writeBackup: async () => undefined,
     readRecord: async () => undefined,

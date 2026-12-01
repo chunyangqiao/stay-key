@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { StayKeyApp } from "@stay-key/ui";
 import { clearStagedAppPath } from "@stay-key/ui/paths";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { createFileClientCredentialStore } from "@/main/client-credentials";
@@ -15,6 +15,7 @@ import { createPairingManager } from "@/main/pairing";
 import { createLastPagePreference } from "@/renderer/last-page";
 import { createDesktopStayKeyClient } from "@/renderer/stay-key-client";
 
+import { stubDialog } from "./dialog-stub";
 import { createTestProtector, hostPorts, loopbackBridge, onboarding } from "./helpers";
 
 import type { PairingManager } from "@/main/pairing";
@@ -56,7 +57,11 @@ function pairingManager(available = true) {
     path.join(userDataDir, "paired-clients.json"),
     createTestProtector(available),
   );
-  return createPairingManager({ credentials, createCode: () => "ABCD2345" });
+  let codesIssued = 0;
+  return createPairingManager({
+    credentials,
+    createCode: () => (codesIssued++ === 0 ? "ABCD2345" : "EFGH6789"),
+  });
 }
 
 it("Desktop 设置中生成一次性配对码并显示已授权客户端", async () => {
@@ -89,6 +94,65 @@ it("系统凭据存储不可用时停用配对并说明原因", async () => {
   expect(await screen.findByText("系统凭据存储不可用")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "生成配对码" })).toBeNull();
   await host.handle({ type: "get-last-page" });
+});
+
+it("可以单独重命名和撤销一个扩展，撤销前说明离线限制并要求确认", async ({ onTestFinished }) => {
+  onTestFinished(stubDialog());
+
+  const pairing = pairingManager();
+  const { host } = await unlockedApp(pairing);
+  pairing.createCode();
+  await expect(pairing.redeem("ABCD2345", "工作资料")).resolves.toMatchObject({ ok: true });
+  pairing.createCode();
+  await expect(pairing.redeem("EFGH6789", "个人资料")).resolves.toMatchObject({ ok: true });
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
+  fireEvent.click(await screen.findByRole("button", { name: /已连接的设备/ }));
+
+  const work = within(await screen.findByRole("listitem", { name: /工作资料/ }));
+  expect(work.getByText("最近连接：从未连接")).toBeTruthy();
+  expect(work.getByText("同步状态：尚无可同步的保险库")).toBeTruthy();
+  fireEvent.click(work.getByRole("button", { name: /重命名/ }));
+  fireEvent.change(work.getByRole("textbox", { name: "客户端名称" }), {
+    target: { value: "工作 Chrome" },
+  });
+  fireEvent.click(work.getByRole("button", { name: "保存名称" }));
+  await screen.findByRole("listitem", { name: /工作 Chrome/ });
+
+  fireEvent.click(work.getByRole("button", { name: /撤销配对/ }));
+  const first = within(screen.getByRole("dialog", { name: /撤销/ }));
+  expect(first.getByText(/离线.*重新连接.*清理/)).toBeTruthy();
+  fireEvent.click(first.getByRole("button", { name: "取消" }));
+  expect(screen.queryByRole("dialog", { name: /撤销/ })).toBeNull();
+  expect(work.getByText("工作 Chrome")).toBeTruthy();
+
+  fireEvent.click(work.getByRole("button", { name: /撤销配对/ }));
+  fireEvent.click(screen.getByRole("button", { name: "确认撤销" }));
+  await waitFor(() => expect(screen.queryByText("工作 Chrome")).toBeNull());
+  expect(screen.getByRole("listitem", { name: /个人资料/ })).toBeTruthy();
+  await host.handle({ type: "get-last-page" });
+});
+
+it("锁定后即使旧界面持有原会话 ID，Desktop 也不接受撤销请求", async () => {
+  const pairing = pairingManager();
+  const { client, host } = await unlockedApp(pairing);
+  const sessionId = client.getSnapshot().sessionId;
+  const code = pairing.createCode();
+  if (!code.ok) {
+    throw new Error(code.error.code);
+  }
+  const paired = await pairing.redeem(code.code.value, "工作资料");
+  if (!paired.ok) {
+    throw new Error(paired.error.code);
+  }
+  await host.lock("system");
+  await expect(
+    host.handle({
+      type: "revoke-paired-client",
+      clientId: paired.client.clientId,
+      sessionId,
+    }),
+  ).resolves.toEqual({ ok: false, error: "请先解锁保险库" });
+  expect(pairing.snapshot().clients).toHaveLength(1);
 });
 
 it("本地同步服务未运行时停用配对并说明原因", async () => {

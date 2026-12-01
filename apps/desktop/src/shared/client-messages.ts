@@ -29,6 +29,8 @@ export type ClientRequest =
   | { type: "reset-pin"; pin: string }
   | { type: "update-recovery"; question: string; answer: string }
   | { type: "create-pairing-code" }
+  | { type: "rename-paired-client"; clientId: string; clientName: string; sessionId: string }
+  | { type: "revoke-paired-client"; clientId: string; sessionId: string }
   | { type: "resolve-migration"; decision: MigrationDecision }
   | { type: "is-authorized"; sessionId: string }
   | { type: "read-entry-file"; sessionId: string }

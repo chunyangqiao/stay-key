@@ -24,3 +24,7 @@ export async function readDesktopCredential(): Promise<DesktopCredential | undef
 export async function writeDesktopCredential(credential: DesktopCredential): Promise<void> {
   await chrome.storage.local.set({ [DESKTOP_CREDENTIAL_KEY]: credential });
 }
+
+export async function removeDesktopCredential(): Promise<void> {
+  await chrome.storage.local.remove(DESKTOP_CREDENTIAL_KEY);
+}

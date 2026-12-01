@@ -19,6 +19,9 @@ const pairedClientSummarySchema = z.object({
   clientId: z.string(),
   clientName: z.string(),
   pairedAt: z.number(),
+  lastConnectedAt: z.number().optional(),
+  connected: z.boolean(),
+  syncStatus: z.enum(["no-vault", "pending", "up-to-date"]),
 });
 
 const pairingStateSchema = z.object({

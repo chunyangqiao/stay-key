@@ -21,6 +21,7 @@ export type TestService = {
   submissions: SyncEnvelope[];
   currentEnvelope(): SyncEnvelope | undefined;
   setEnvelope(envelope: SyncEnvelope, options?: { broadcast?: boolean }): void;
+  revokePairing(): void;
   dropConnections(): void;
   stop(): Promise<void>;
 };
@@ -97,10 +98,11 @@ export async function startTestService(
   const submissions: SyncEnvelope[] = [];
   const sockets = new Set<WebSocket>();
   let envelope = initialEnvelope;
+  let revoked = false;
   let stopping: Promise<void> | undefined;
   const server = createServer((request, response) => {
     if (request.method === "GET" && request.url === SYNC_SERVICE_PATHS.envelope) {
-      if (request.headers.authorization !== "Bearer token-1") {
+      if (revoked || request.headers.authorization !== "Bearer token-1") {
         response.writeHead(401, { "content-type": "application/json" });
         response.end(JSON.stringify({ code: "not-paired" }));
         return;
@@ -114,7 +116,7 @@ export async function startTestService(
       return;
     }
     if (request.method === "PUT" && request.url === SYNC_SERVICE_PATHS.envelope) {
-      if (request.headers.authorization !== "Bearer token-1") {
+      if (revoked || request.headers.authorization !== "Bearer token-1") {
         response.writeHead(401, { "content-type": "application/json" });
         response.end(JSON.stringify({ code: "not-paired" }));
         return;
@@ -193,7 +195,13 @@ export async function startTestService(
       })
       .catch(() => response.writeHead(400).end());
   });
-  const events = new WebSocketServer({ server, path: SYNC_SERVICE_PATHS.events });
+  const events = new WebSocketServer({
+    server,
+    path: SYNC_SERVICE_PATHS.events,
+    verifyClient(_info, done) {
+      done(!revoked, revoked ? 401 : undefined);
+    },
+  });
   events.on("connection", (socket, request) => {
     const token = new URL(request.url ?? "/", "http://127.0.0.1").searchParams.get("token");
     tokens.push(token ?? "");
@@ -219,6 +227,12 @@ export async function startTestService(
     migrations,
     submissions,
     currentEnvelope: () => envelope,
+    revokePairing() {
+      revoked = true;
+      for (const socket of sockets) {
+        socket.terminate();
+      }
+    },
     setEnvelope(next, options) {
       envelope = next;
       if (options?.broadcast === false) {
