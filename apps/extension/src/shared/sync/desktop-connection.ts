@@ -3,6 +3,7 @@ import {
   normalizePairingCode,
   parsePairingError,
   parseSyncEnvelope,
+  parseSyncError,
   parseSyncEvent,
   syncPairingResultSchema,
 } from "@stay-key/protocol";
@@ -13,7 +14,7 @@ import { DEFAULT_DESKTOP_SERVICE_URL, envelopeUrl, eventsUrl, pairingUrl } from 
 import type { DesktopCredential } from "./desktop-credential";
 import type { DesktopSyncCache } from "./desktop-sync-cache";
 import type { PersistedVault } from "@stay-key/core";
-import type { SyncEnvelope } from "@stay-key/protocol";
+import type { SyncConflict, SyncEnvelope } from "@stay-key/protocol";
 import type { PairDesktopResult } from "@stay-key/ui/client";
 
 const MAX_RECONNECT_DELAY_MS = 30_000;
@@ -32,6 +33,7 @@ export type DesktopConnectionState = {
   syncRevision?: number;
   authRevision?: number;
   cachedAt?: number;
+  conflict?: SyncConflict;
 };
 
 export type DesktopConnectionPorts = {
@@ -83,6 +85,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
   let authRevision: number | undefined;
   let cached: DesktopSyncCache | undefined;
   let applied: SyncEnvelope | undefined;
+  let conflict: SyncConflict | undefined;
   let pendingSubmit: { syncRevision: number; authRevision: number } | undefined;
   let fetchQueue = Promise.resolve();
 
@@ -106,6 +109,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       ...(syncRevision === undefined ? {} : { syncRevision }),
       ...(authRevision === undefined ? {} : { authRevision }),
       ...(cached === undefined ? {} : { cachedAt: cached.cachedAt }),
+      ...(conflict === undefined ? {} : { conflict }),
     };
   }
 
@@ -299,6 +303,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       authRevision = undefined;
       cached = undefined;
       applied = undefined;
+      conflict = undefined;
       await ports.removeCache?.();
       reconnectAttempts = 0;
       disconnectSocket();
@@ -340,7 +345,16 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
           return { ok: false, reason: "unavailable" };
         }
         if (response.status === 409) {
-          void fetchEnvelope();
+          const error = parseSyncError(await readJson(response));
+          if (error?.code !== "sync-conflict") {
+            return { ok: false, reason: "unavailable" };
+          }
+          conflict = {
+            expectedSyncRevision: error.expectedSyncRevision,
+            currentSyncRevision: error.currentSyncRevision,
+          };
+          notify();
+          await fetchEnvelope();
           return { ok: false, reason: "conflict" };
         }
         if (response.status === 426) {
@@ -357,6 +371,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
         cached = { envelope: parsed.envelope, cachedAt: now() };
         syncRevision = parsed.envelope.syncRevision;
         authRevision = parsed.envelope.authRevision;
+        conflict = undefined;
         await ports.writeCache?.(cached);
         notify();
         return { ok: true, envelope: parsed.envelope };
@@ -375,6 +390,13 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       }
       if (socket !== undefined && status === "connected") {
         await fetchEnvelope();
+        if (
+          conflict !== undefined &&
+          (applied?.syncRevision ?? 0) >= conflict.currentSyncRevision
+        ) {
+          conflict = undefined;
+          notify();
+        }
         return;
       }
       connect();

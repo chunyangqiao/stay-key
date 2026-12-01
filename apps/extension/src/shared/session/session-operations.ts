@@ -86,7 +86,7 @@ async function commitVault(
   const result = await connection.submit(vault, { authChanged });
   if (!result.ok) {
     if (result.reason === "conflict") {
-      throw new Error("保险库已在其他客户端更新，已刷新最新数据，请重试。");
+      throw new Error("保险库已在其他客户端更新，保存未提交。");
     }
     if (result.reason === "incompatible") {
       throw new Error("同步协议不兼容，请升级 Desktop 与扩展后重试。");

@@ -24,10 +24,13 @@ export type VaultVersionIncompatibleError = {
   receivedVaultVersion: number;
 };
 
-export type SyncConflictError = {
-  code: "sync-conflict";
+export type SyncConflict = {
   expectedSyncRevision: number;
   currentSyncRevision: number;
+};
+
+export type SyncConflictError = SyncConflict & {
+  code: "sync-conflict";
 };
 
 export type NotPairedError = {
@@ -83,6 +86,11 @@ const envelopeIssueSchema = z.object({
   kind: z.enum(["missing", "malformed", "unknown-field"]),
 });
 
+export const syncConflictSchema = z.object({
+  expectedSyncRevision: syncRevisionSchema,
+  currentSyncRevision: syncRevisionSchema,
+});
+
 export const syncErrorSchema = z.discriminatedUnion("code", [
   z.object({
     code: z.literal("invalid-envelope"),
@@ -98,11 +106,7 @@ export const syncErrorSchema = z.discriminatedUnion("code", [
     supportedVaultVersion: z.number().int(),
     receivedVaultVersion: z.number().int(),
   }),
-  z.object({
-    code: z.literal("sync-conflict"),
-    expectedSyncRevision: syncRevisionSchema,
-    currentSyncRevision: syncRevisionSchema,
-  }),
+  syncConflictSchema.extend({ code: z.literal("sync-conflict") }),
   z.object({ code: z.literal("not-paired") }),
   z.object({ code: z.literal("credential-revoked") }),
   z.object({ code: z.literal("service-unavailable") }),

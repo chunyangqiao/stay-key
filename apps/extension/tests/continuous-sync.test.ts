@@ -105,12 +105,37 @@ it("提交冲突时明确失败并刷新最新数据，重试成功", async () =
     });
 
     await expect(client.saveEntries([ENTRY], sessionId)).rejects.toThrow(/其他客户端更新/);
+    await vi.waitFor(() =>
+      expect(client.getSnapshot().sync.conflict).toEqual({
+        expectedSyncRevision: 1,
+        currentSyncRevision: 2,
+      }),
+    );
     await vi.waitFor(() => expect(client.getSnapshot().entries).toEqual([ENTRY, REMOTE_ENTRY]));
     expect(client.getSnapshot().unlocked).toBe(true);
 
     await expect(client.saveEntries([REMOTE_ENTRY], sessionId)).resolves.toBe(true);
     expect(service.currentEnvelope()?.syncRevision).toBe(3);
     expect(client.getSnapshot().entries).toEqual([REMOTE_ENTRY]);
+    await vi.waitFor(() => expect(client.getSnapshot().sync.conflict).toBeUndefined());
+  } finally {
+    unsubscribe();
+    connection.stop();
+  }
+});
+
+it("冲突源于远端 PIN 变更时，刷新后仍清除本地解锁会话", async () => {
+  installRuntime();
+  const envelope = await encryptedEnvelope("123456", [ENTRY]);
+  const service = await startTestService(undefined, envelope);
+  const { client, connection, unsubscribe, sessionId } = await unlockedClient(service.url);
+  try {
+    service.setEnvelope({ ...envelope, syncRevision: 2, authRevision: 2 }, { broadcast: false });
+
+    await expect(client.saveEntries([ENTRY], sessionId)).rejects.toThrow(/其他客户端更新/);
+    await vi.waitFor(() => expect(client.getSnapshot().unlocked).toBe(false));
+    expect(client.getSnapshot().hasVault).toBe(true);
+    expect(client.getSnapshot().entries).toEqual([]);
   } finally {
     unsubscribe();
     connection.stop();

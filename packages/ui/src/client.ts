@@ -7,7 +7,7 @@ import {
   type VaultSettings,
 } from "@stay-key/core";
 
-import type { MigrationSource } from "@stay-key/protocol";
+import type { MigrationSource, SyncConflict } from "@stay-key/protocol";
 
 export type SyncStatus = "local-only" | "unpaired" | "connecting" | "connected" | "disconnected";
 export type LockReason = "user" | "idle" | "system";
@@ -80,7 +80,7 @@ export type StayKeyState = {
   recoveryQuestion?: string;
   pinCooldownUntil?: number;
   recoveryCooldownUntil?: number;
-  sync: { status: SyncStatus; readOnly?: boolean; cachedAt?: number };
+  sync: { status: SyncStatus; readOnly?: boolean; cachedAt?: number; conflict?: SyncConflict };
   pairing?: PairingState;
   migration?: MigrationState;
   appInfo: StayKeyAppInfo;
