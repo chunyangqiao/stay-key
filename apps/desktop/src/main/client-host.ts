@@ -64,6 +64,17 @@ const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("update-recovery"), question: z.string(), answer: z.string() }),
   z.object({ type: z.literal("create-pairing-code") }),
   z.object({
+    type: z.literal("rename-paired-client"),
+    clientId: z.string().min(1),
+    clientName: z.string().trim().min(1).max(64),
+    sessionId: z.string(),
+  }),
+  z.object({
+    type: z.literal("revoke-paired-client"),
+    clientId: z.string().min(1),
+    sessionId: z.string(),
+  }),
+  z.object({
     type: z.literal("resolve-migration"),
     decision: z.enum(["adopt-extension", "keep-desktop", "cancel"]),
   }),
@@ -334,6 +345,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
         await ensurePreferences();
         await session.hydrate();
         const envelope = await ports.envelopes?.read();
+        ports.pairing?.setSyncRevision(envelope?.syncRevision);
         if (envelope !== undefined) {
           lastAuthRevision = Math.max(lastAuthRevision, envelope.authRevision);
         }
@@ -363,6 +375,24 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
           throw new Error("此客户端不支持配对码");
         }
         return ports.pairing.createCode();
+      }
+      case "rename-paired-client":
+      case "revoke-paired-client": {
+        await checkIdleNow(false);
+        if (!isAuthorized(request.sessionId)) {
+          throw new Error("请先解锁保险库");
+        }
+        if (ports.pairing === undefined) {
+          throw new Error("此客户端不支持管理配对");
+        }
+        const changed =
+          request.type === "rename-paired-client"
+            ? await ports.pairing.renameClient(request.clientId, request.clientName)
+            : await ports.pairing.revokeClient(request.clientId);
+        if (!changed) {
+          throw new Error("该客户端已不再配对。");
+        }
+        return undefined;
       }
       case "resolve-migration": {
         if (!session.getState().unlocked) {
@@ -549,6 +579,8 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
       case "save-entries":
       case "reset-pin":
       case "update-recovery":
+      case "rename-paired-client":
+      case "revoke-paired-client":
         return withCurrentVault(() => dispatch(request));
       default:
         return dispatch(request);

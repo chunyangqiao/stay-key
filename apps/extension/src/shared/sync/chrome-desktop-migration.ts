@@ -1,7 +1,7 @@
 import { persistedVaultSchema } from "@stay-key/core";
 
 import { chromeVaultSession } from "../session/session-persistence";
-import { readPersistedVault, writePersistedVault } from "../vault/vault-storage";
+import { VAULT_STORAGE_KEY, readPersistedVault } from "../vault/vault-storage";
 import { readDesktopCredential } from "./desktop-credential";
 import { createDesktopMigration, parseDesktopMigrationRecord } from "./desktop-migration";
 
@@ -25,8 +25,23 @@ export async function readMigrationRecord(): Promise<DesktopMigrationRecord | un
   return undefined;
 }
 
-export async function writeMigrationRecord(record: DesktopMigrationRecord): Promise<void> {
+async function writeMigrationRecord(record: DesktopMigrationRecord): Promise<void> {
   await chrome.storage.local.set({ [MIGRATION_RECORD_KEY]: record });
+}
+
+export async function writeMigratedVault(
+  vault: PersistedVault,
+  record: DesktopMigrationRecord,
+): Promise<void> {
+  await chrome.storage.local.set({ [VAULT_STORAGE_KEY]: vault, [MIGRATION_RECORD_KEY]: record });
+}
+
+export async function removeMigrationRecord(): Promise<void> {
+  await chrome.storage.local.remove(MIGRATION_RECORD_KEY);
+}
+
+export function withDesktopMigration<T>(action: () => Promise<T>): Promise<T> {
+  return navigator.locks.request(MIGRATION_RECORD_KEY, action);
 }
 
 async function readBackup(): Promise<PersistedVault | undefined> {
@@ -44,9 +59,10 @@ async function writeBackup(vault: PersistedVault): Promise<void> {
 
 export function createChromeDesktopMigration(serviceUrl?: string) {
   return createDesktopMigration({
+    runExclusive: withDesktopMigration,
     readCredential: readDesktopCredential,
     readVault: readPersistedVault,
-    writeVault: writePersistedVault,
+    replaceVault: writeMigratedVault,
     readBackup,
     writeBackup,
     readRecord: readMigrationRecord,

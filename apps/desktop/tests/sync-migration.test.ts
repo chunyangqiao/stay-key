@@ -23,6 +23,7 @@ import { createFileVaultStorage } from "@/main/vault-storage";
 import { createTestProtector } from "./helpers";
 
 import type { MigrationManager } from "@/main/migration";
+import type { PairingManager } from "@/main/pairing";
 import type { SyncService } from "@/main/sync-service";
 import type { PersistedVault } from "@stay-key/core";
 
@@ -57,6 +58,7 @@ const vault: PersistedVault = {
 let dir: string;
 let service: SyncService | undefined;
 let migrations: MigrationManager;
+let pairing: PairingManager;
 let token: string;
 
 beforeEach(async () => {
@@ -69,14 +71,13 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-async function start(): Promise<SyncService> {
-  const serialize = createSerialQueue();
+async function start(serialize = createSerialQueue()): Promise<SyncService> {
   const credentials = createFileClientCredentialStore(
     path.join(dir, "paired-clients.json"),
     createTestProtector(),
   );
   await credentials.init();
-  const pairing = createPairingManager({ credentials });
+  pairing = createPairingManager({ credentials });
   const code = pairing.createCode();
   if (!code.ok) {
     throw new Error(code.error.code);
@@ -178,6 +179,40 @@ it("rejects unauthenticated migration requests and unknown migration ids", async
   const unknown = await status("missing");
   expect(unknown.status).toBe(404);
   expect(await unknown.json()).toEqual({ code: "migration-not-found" });
+  expect(migrations.snapshot()).toBeUndefined();
+});
+
+it("rejects a migration queued behind revocation without occupying the pending slot", async () => {
+  const queue = createSerialQueue();
+  let markQueued = () => {};
+  function serialize<T>(action: () => Promise<T>): Promise<T> {
+    markQueued();
+    return queue(action);
+  }
+  service = await start(serialize);
+  const clientId = pairing.snapshot().clients[0]?.clientId;
+  if (clientId === undefined) {
+    throw new Error("expected a paired client");
+  }
+
+  let releaseRevocation = () => {};
+  const allowedToRevoke = new Promise<void>((resolve) => {
+    releaseRevocation = resolve;
+  });
+  const revocation = serialize(async () => {
+    await allowedToRevoke;
+    return pairing.revokeClient(clientId);
+  });
+  const stagingQueued = new Promise<void>((resolve) => {
+    markQueued = resolve;
+  });
+  const submission = submit({ protocolVersion: SYNC_PROTOCOL_VERSION, vault });
+  await stagingQueued;
+  releaseRevocation();
+  await expect(revocation).resolves.toBe(true);
+  const response = await submission;
+  expect(response.status).toBe(401);
+  expect(await response.json()).toEqual({ code: "not-paired" });
   expect(migrations.snapshot()).toBeUndefined();
 });
 

@@ -9,7 +9,7 @@ import {
   parseSyncEnvelope,
   syncPairingResultSchema,
 } from "@stay-key/protocol";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { writeFileAtomic } from "@/main/atomic-file";
@@ -178,6 +178,57 @@ function nextEvent(socket: WebSocket): Promise<unknown> {
     socket.once("error", reject);
   });
 }
+
+it("只撤销指定客户端，关闭其事件流并拒绝之后的连接", async () => {
+  service = await start();
+  const secondToken = await pairAnotherClient("另一个扩展");
+  const clientId = pairing.snapshot().clients[0]?.clientId;
+  if (clientId === undefined) {
+    throw new Error("expected a paired client");
+  }
+  const open = (bearer: string) =>
+    new WebSocket(
+      `ws://127.0.0.1:${String(service?.port)}${SYNC_SERVICE_PATHS.events}?token=${bearer}`,
+    );
+  const first = open(token);
+  const second = open(secondToken);
+  await Promise.all([nextEvent(first), nextEvent(second)]);
+  expect((await putEnvelope(service, baseEnvelope())).status).toBe(200);
+  await vi.waitFor(() =>
+    expect(pairing.snapshot().clients).toEqual([
+      expect.objectContaining({
+        clientId,
+        connected: true,
+        lastConnectedAt: expect.any(Number),
+        syncStatus: "up-to-date",
+      }),
+      expect.objectContaining({ connected: true, syncStatus: "pending" }),
+    ]),
+  );
+
+  const closed = once(first, "close");
+  await expect(pairing.revokeClient(clientId)).resolves.toBe(true);
+  await closed;
+  expect((await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope)).status).toBe(401);
+  expect((await putEnvelope(service, baseEnvelope())).status).toBe(401);
+  await expect(once(open(token), "open")).rejects.toThrow(/401/);
+  const updated = nextEvent(second);
+  expect(
+    (await putEnvelopeAs(service, secondToken, { ...baseEnvelope(), syncRevision: 1 })).status,
+  ).toBe(200);
+  expect(await updated).toMatchObject({ type: "envelope-updated", syncRevision: 2 });
+
+  const restarted = createFileClientCredentialStore(
+    path.join(userDataDir, "paired-clients.json"),
+    createTestProtector(),
+  );
+  await restarted.init();
+  expect(restarted.find(token)).toBeUndefined();
+  expect(restarted.find(secondToken)).toMatchObject({
+    clientName: "另一个扩展",
+    lastConnectedAt: expect.any(Number),
+  });
+});
 
 it("握手只在回环地址返回同步协议版本", async () => {
   service = await start();

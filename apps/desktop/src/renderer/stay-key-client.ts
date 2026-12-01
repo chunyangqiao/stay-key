@@ -124,6 +124,12 @@ export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient
       }
       return createPairingCodeResultSchema.parse(result);
     },
+    async renamePairedClient(clientId, clientName, sessionId) {
+      await send({ type: "rename-paired-client", clientId, clientName, sessionId });
+    },
+    async revokePairedClient(clientId, sessionId) {
+      await send({ type: "revoke-paired-client", clientId, sessionId });
+    },
     async resolveMigration(decision) {
       return (await send<boolean>({ type: "resolve-migration", decision })) === true;
     },

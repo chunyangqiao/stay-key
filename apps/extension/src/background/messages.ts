@@ -175,14 +175,16 @@ async function writeMode(): Promise<"local" | "sync"> {
 
 function snapshot(): StayKeyState {
   const state = chromeVaultSession.getState();
+  const { revocation } = activeConnection.getState();
+  const unlocked = state.unlocked && revocation !== "pending";
   return {
     hydrated: state.hydrated,
     hasVault: state.hasVault,
-    unlocked: state.unlocked,
-    sessionId: state.sessionId,
+    unlocked,
+    sessionId: unlocked ? state.sessionId : undefined,
     lockReason,
     activeHost,
-    entries: state.unlocked ? (state.payload?.entries ?? []) : [],
+    entries: unlocked ? (state.payload?.entries ?? []) : [],
     settings: {
       idleLockMs: state.vault?.settings.idleLockMs ?? DEFAULT_IDLE_LOCK_MS,
       clipboardClearMs: state.vault?.settings.clipboardClearMs ?? DEFAULT_CLIPBOARD_CLEAR_MS,
@@ -199,7 +201,12 @@ function snapshot(): StayKeyState {
     pinCooldownUntil: state.vault?.masterCooldownUntil,
     recoveryCooldownUntil: state.vault?.recoveryCooldownUntil,
     sync: syncState(),
-    migration: activeMigration.getState(),
+    migration:
+      revocation === "cleared"
+        ? state.hasVault
+          ? { status: "required" }
+          : undefined
+        : activeMigration.getState(),
     appInfo: appInfo(),
   };
 }
@@ -267,6 +274,9 @@ const revisionedRequests = new Set<ClientRequest["type"]>([
 ]);
 
 async function authUpdatePending(): Promise<boolean> {
+  if (activeConnection.getState().revocation === "pending") {
+    return true;
+  }
   if (!activeConnection.hasPendingAuthChange()) {
     return false;
   }

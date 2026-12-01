@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { installRuntime, pairedClient } from "./chrome-runtime";
+import { connectClient, installRuntime, pairedClient } from "./chrome-runtime";
 import {
   encryptedEnvelope,
   remoteUpdate,
@@ -94,6 +94,90 @@ it("a locked session still requires the PIN while Desktop is offline", async () 
 
     await expect(client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
     expect(client.getSnapshot().entries).toEqual([ENTRY]);
+  } finally {
+    unsubscribe();
+    connection.stop();
+  }
+});
+
+it("clears the Desktop pairing, cached vault and unlock session on reconnect after revocation", async () => {
+  const { local } = installRuntime();
+  const service = await startTestService(undefined, await encryptedEnvelope("123456", [ENTRY]));
+  const first = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(first.client.getSnapshot().sync.cachedAt).toBeTypeOf("number"));
+    await expect(first.client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
+  } finally {
+    first.unsubscribe();
+    first.connection.stop();
+  }
+
+  service.revokePairing();
+  expect(local()["stay-key.desktop-credential"]).toBeDefined();
+  expect(local()["stay-key.vault"]).toBeDefined();
+
+  vi.resetModules();
+  const reconnecting = await connectClient(service.url);
+  try {
+    await vi.waitFor(() =>
+      expect(reconnecting.client.getSnapshot()).toMatchObject({
+        hasVault: false,
+        unlocked: false,
+        entries: [],
+        sync: { status: "unpaired" },
+      }),
+    );
+    expect(local()).not.toHaveProperty("stay-key.desktop-credential");
+    expect(local()).not.toHaveProperty("stay-key.sync-cache");
+    expect(local()).not.toHaveProperty("stay-key.vault");
+    expect(local()).not.toHaveProperty("stay-key.desktop-migration");
+  } finally {
+    reconnecting.unsubscribe();
+    reconnecting.connection.stop();
+  }
+
+  vi.resetModules();
+  const restarted = await connectClient(service.url);
+  try {
+    expect(restarted.client.getSnapshot()).toMatchObject({
+      hasVault: false,
+      unlocked: false,
+      sync: { status: "unpaired" },
+    });
+  } finally {
+    restarted.unsubscribe();
+    restarted.connection.stop();
+  }
+});
+
+it("clears a revoked connection without deleting a vault that has not migrated", async () => {
+  const { local } = installRuntime();
+  const { createVault } = await import("../src/shared/vault/vault");
+  await createVault({
+    pin: "123456",
+    recoveryQuestion: "First pet",
+    recoveryAnswer: "Mochi the cat",
+  });
+  const service = await startTestService(undefined, await encryptedEnvelope("654321", [ENTRY]));
+  const { client, connection, unsubscribe } = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(client.getSnapshot().sync.cachedAt).toBeTypeOf("number"));
+    expect(client.getSnapshot().migration?.status).toBe("pending");
+    const originalVault = local()["stay-key.vault"];
+    expect(originalVault).toBeDefined();
+
+    service.revokePairing();
+    await vi.waitFor(() =>
+      expect(client.getSnapshot()).toMatchObject({
+        hasVault: true,
+        unlocked: false,
+        sync: { status: "local-only" },
+        migration: { status: "required" },
+      }),
+    );
+    expect(local()["stay-key.vault"]).toEqual(originalVault);
+    expect(local()).not.toHaveProperty("stay-key.sync-cache");
+    await expect(client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
   } finally {
     unsubscribe();
     connection.stop();

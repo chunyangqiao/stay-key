@@ -17,6 +17,7 @@ import type { MigrationManager } from "./migration";
 import type { PairingManager } from "./pairing";
 import type {
   MigrationStageError,
+  NotPairedError,
   PairingError,
   SyncConflictError,
   SyncEnvelope,
@@ -63,6 +64,26 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
     }
     const token = /^Bearer\s+(.+)$/i.exec(header)?.[1]?.trim();
     return token === undefined || token.length === 0 ? undefined : credentials.find(token);
+  }
+
+  function findEventsClient(request: IncomingMessage) {
+    const url = new URL(request.url ?? "/", `http://${SYNC_SERVICE_HOST}`);
+    const token = url.searchParams.get(SYNC_WEBSOCKET_TOKEN_PARAM);
+    return token === null ? undefined : credentials.find(token);
+  }
+
+  function sendEnvelope(
+    request: IncomingMessage,
+    response: ServerResponse,
+    envelope: SyncEnvelope,
+  ) {
+    response.once("finish", () => {
+      const client = findAuthorizedClient(request);
+      if (client !== undefined) {
+        pairing.recordSync(client.clientId, envelope.syncRevision);
+      }
+    });
+    sendJson(response, 200, envelope);
   }
 
   async function commit(submitted: SyncEnvelope): Promise<CommitResult> {
@@ -137,8 +158,7 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
         sendJson(response, 405, { code: "method-not-allowed" });
         return;
       }
-      const client = findAuthorizedClient(request);
-      if (client === undefined) {
+      if (findAuthorizedClient(request) === undefined) {
         sendJson(response, 401, { code: "not-paired" });
         return;
       }
@@ -147,11 +167,15 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
         sendJson(response, errorStatus(parsed.error), parsed.error);
         return;
       }
-      const staged = await migrations.stage({
-        clientId: client.clientId,
-        clientName: client.clientName,
-        vault: parsed.request.vault,
-      });
+      const client = findAuthorizedClient(request);
+      if (client === undefined) {
+        sendJson(response, 401, { code: "not-paired" });
+        return;
+      }
+      const staged = await migrations.stage(
+        { clientId: client.clientId, clientName: client.clientName, vault: parsed.request.vault },
+        () => findAuthorizedClient(request) !== undefined,
+      );
       if (!staged.ok) {
         sendJson(response, migrationErrorStatus(staged.error), staged.error);
         return;
@@ -195,12 +219,19 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
       }
 
       if (request.method === "GET") {
-        const envelope = await serialize(() => storage.read());
-        if (envelope === undefined) {
-          sendEmpty(response, 204);
-          return;
-        }
-        sendJson(response, 200, envelope);
+        await serialize(async () => {
+          const envelope = await storage.read();
+          const client = findAuthorizedClient(request);
+          if (client === undefined) {
+            sendJson(response, 401, { code: "not-paired" });
+          } else if (envelope === undefined) {
+            pairing.setSyncRevision(undefined);
+            sendEmpty(response, 204);
+          } else {
+            pairing.setSyncRevision(envelope.syncRevision);
+            sendEnvelope(request, response, envelope);
+          }
+        });
         return;
       }
 
@@ -210,12 +241,19 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
           sendJson(response, errorStatus(parsed.error), parsed.error);
           return;
         }
-        const result = await serialize(() => commit(parsed.envelope));
-        if (!result.ok) {
-          sendJson(response, 409, result.error);
-          return;
-        }
-        sendJson(response, 200, result.envelope);
+        await serialize(async () => {
+          const client = findAuthorizedClient(request);
+          if (client === undefined) {
+            sendJson(response, 401, { code: "not-paired" });
+            return;
+          }
+          const result = await commit(parsed.envelope);
+          if (!result.ok) {
+            sendJson(response, 409, result.error);
+            return;
+          }
+          sendEnvelope(request, response, result.envelope);
+        });
         return;
       }
 
@@ -250,27 +288,48 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
     throw new Error("同步服务未能获取监听地址。");
   }
 
+  const eventClients = new Map<WebSocket, string>();
   const events = new WebSocketServer({
     server,
     path: SYNC_SERVICE_PATHS.events,
     verifyClient(info, done) {
-      const url = new URL(info.req.url ?? "/", `http://${SYNC_SERVICE_HOST}`);
-      const token = url.searchParams.get(SYNC_WEBSOCKET_TOKEN_PARAM);
-      done(token !== null && credentials.find(token) !== undefined);
+      const authorized = findEventsClient(info.req) !== undefined;
+      done(authorized, authorized ? undefined : 401);
     },
   });
 
-  events.on("connection", (client) => {
-    void serialize(() => storage.read())
-      .then((envelope) => {
+  events.on("connection", (socket, request) => {
+    const client = findEventsClient(request);
+    if (client === undefined) {
+      socket.terminate();
+      return;
+    }
+    eventClients.set(socket, client.clientId);
+    const disconnect = pairing.clientConnected(client.clientId);
+    socket.once("close", () => {
+      eventClients.delete(socket);
+      disconnect();
+    });
+    void serialize(async () => {
+      const envelope = await storage.read();
+      if (socket.readyState === WebSocket.OPEN) {
         const event: SyncEvent = {
           type: "ready",
           syncRevision: envelope?.syncRevision ?? 0,
           authRevision: envelope?.authRevision ?? 0,
         };
-        client.send(JSON.stringify(event));
-      })
-      .catch(() => client.close());
+        pairing.setSyncRevision(envelope?.syncRevision);
+        socket.send(JSON.stringify(event));
+      }
+    }).catch(() => socket.close());
+  });
+
+  const unsubscribeRevocation = pairing.subscribeRevocation((clientId) => {
+    for (const [socket, owner] of eventClients) {
+      if (owner === clientId) {
+        socket.terminate();
+      }
+    }
   });
 
   function broadcast(envelope: SyncEnvelope): void {
@@ -287,6 +346,7 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
   }
 
   const unsubscribeStorage = storage.subscribe((envelope) => {
+    pairing.setSyncRevision(envelope.syncRevision);
     broadcast(envelope);
   });
 
@@ -297,6 +357,7 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
     stop() {
       stopped ??= (async () => {
         unsubscribeStorage();
+        unsubscribeRevocation();
         for (const client of events.clients) {
           client.terminate();
         }
@@ -313,6 +374,7 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
           });
           server.closeAllConnections();
         });
+        await credentials.waitForWrites();
       })();
       return stopped;
     },
@@ -369,7 +431,10 @@ function errorStatus(error: SyncEnvelopeParseError): number {
   }
 }
 
-function migrationErrorStatus(error: MigrationStageError): number {
+function migrationErrorStatus(error: MigrationStageError | NotPairedError): number {
+  if (error.code === "not-paired") {
+    return 401;
+  }
   switch (error.code) {
     case "migration-busy":
       return 409;

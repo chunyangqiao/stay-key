@@ -325,7 +325,15 @@ it("lets Desktop choose the authoritative source for a pending migration", async
     pairing: {
       serviceAvailable: true,
       credentialStorageAvailable: true,
-      clients: [{ clientId: "client-1", clientName: "工作资料", pairedAt: 1_000 }],
+      clients: [
+        {
+          clientId: "client-1",
+          clientName: "工作资料",
+          pairedAt: 1_000,
+          connected: true,
+          syncStatus: "pending",
+        },
+      ],
     },
     migration: { status: "pending", migrationId: "m-1", clientName: "工作资料" },
   });

@@ -15,6 +15,7 @@ const storedClientSchema = z
     clientName: z.string().min(1),
     token: z.string().min(1),
     pairedAt: z.number().int().nonnegative(),
+    lastConnectedAt: z.number().int().nonnegative().optional(),
   })
   .strict();
 
@@ -26,7 +27,7 @@ const storedFileSchema = z
 
 export type PairedClient = z.infer<typeof storedClientSchema>;
 
-export type PairedClientSummary = Omit<PairedClient, "token">;
+type PairedClientSummary = Omit<PairedClient, "token">;
 
 /** Encrypts the credential file; production binds this to Electron safeStorage. */
 export type CredentialProtector = {
@@ -41,6 +42,12 @@ export type ClientCredentialStore = {
   list(): PairedClientSummary[];
   find(token: string): PairedClient | undefined;
   add(client: PairedClient): Promise<void>;
+  update(
+    clientId: string,
+    changes: { clientName?: string; lastConnectedAt?: number },
+  ): Promise<boolean>;
+  remove(clientId: string): Promise<boolean>;
+  waitForWrites(): Promise<void>;
 };
 
 export function createFileClientCredentialStore(
@@ -113,14 +120,35 @@ export function createFileClientCredentialStore(
     await writeFileAtomic(filePath, JSON.stringify({ version: 1, ciphertext }));
   }
 
+  function change(
+    clientId: string,
+    update: (client: PairedClient) => PairedClient | undefined,
+  ): Promise<boolean> {
+    return serialize(async () => {
+      await init();
+      const index = clients.findIndex((client) => client.clientId === clientId);
+      const current = clients[index];
+      if (current === undefined) {
+        return false;
+      }
+      const next = [...clients];
+      const updated = update(current);
+      next.splice(index, 1, ...(updated === undefined ? [] : [updated]));
+      await persist(next);
+      clients = next;
+      return true;
+    });
+  }
+
   return {
     isAvailable: () => protector.isAvailable(),
     init,
     list() {
-      return clients.map(({ clientId, clientName, pairedAt }) => ({
+      return clients.map(({ clientId, clientName, pairedAt, lastConnectedAt }) => ({
         clientId,
         clientName,
         pairedAt,
+        ...(lastConnectedAt === undefined ? {} : { lastConnectedAt }),
       }));
     },
     find(token) {
@@ -134,5 +162,8 @@ export function createFileClientCredentialStore(
         clients = next;
       });
     },
+    update: (clientId, changes) => change(clientId, (client) => ({ ...client, ...changes })),
+    remove: (clientId) => change(clientId, () => undefined),
+    waitForWrites: () => serialize(async () => {}),
   };
 }

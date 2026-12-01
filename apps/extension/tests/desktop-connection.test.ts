@@ -29,6 +29,9 @@ function memoryCredentialStore(initial?: DesktopCredential) {
       writeCredential: async (credential: DesktopCredential) => {
         stored = credential;
       },
+      clearRevokedPairing: async () => {
+        stored = undefined;
+      },
     },
     stored: () => stored,
   };
