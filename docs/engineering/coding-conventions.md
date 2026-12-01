@@ -72,6 +72,16 @@ export function Home() {
 }
 ```
 
+## Visual
+
+Colour, contrast, and typography in `packages/ui` follow
+[DESIGN.md](../../DESIGN.md). It fixes each colour role to a surface and
+records the measured ratio, so a pairing that passes on one surface fails on
+another.
+
+Read it when a change adds or edits colour, background, or text-size classes
+in a screen or component. Review checks every such hunk against it.
+
 ## Imports
 
 Separate import groups with a blank line. Use `import type` for a binding
