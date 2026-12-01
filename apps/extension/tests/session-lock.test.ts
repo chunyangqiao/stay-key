@@ -8,6 +8,7 @@ import {
 } from "../src/shared/session/session-persistence";
 import { createVault } from "../src/shared/vault/vault";
 import { readPersistedVault } from "../src/shared/vault/vault-storage";
+import { createWebLocksStub } from "./web-locks-stub";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -61,22 +62,7 @@ function installChrome() {
     },
   });
 
-  const locks = new Map<string, Promise<void>>();
-  vi.stubGlobal("navigator", {
-    locks: {
-      request<T>(name: string, action: () => Promise<T>): Promise<T> {
-        const result = (locks.get(name) ?? Promise.resolve()).then(action);
-        locks.set(
-          name,
-          result.then(
-            () => undefined,
-            () => undefined,
-          ),
-        );
-        return result;
-      },
-    },
-  });
+  vi.stubGlobal("navigator", { locks: createWebLocksStub() });
 
   return {
     session,

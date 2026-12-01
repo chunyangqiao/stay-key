@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { startTestService, stopTestServices } from "./desktop-service-harness";
+import { createWebLocksStub } from "./web-locks-stub";
 
 import type { DesktopMigration } from "../src/shared/sync/desktop-migration";
 import type { MigrationState } from "@stay-key/ui/client";
@@ -30,7 +31,7 @@ function installRuntime({
   let session: Record<string, unknown> = {};
   vi.stubGlobal("navigator", {
     clipboard: { writeText: vi.fn(async () => undefined), readText: vi.fn(async () => "") },
-    locks: { request: <T>(_name: string, action: () => Promise<T>) => action() },
+    locks: createWebLocksStub(),
   });
   vi.stubGlobal("chrome", {
     storage: {
