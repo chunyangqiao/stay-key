@@ -91,7 +91,7 @@ async function seedDesktop(vault: PersistedVault, syncRevision = 4, authRevision
 }
 
 function stage(vault: PersistedVault, clientId = "client-1") {
-  return migrations.stage({ clientId, clientName: "Chrome 扩展", vault });
+  return migrations.stage({ clientId, clientName: "Chrome 扩展", vault }, () => true);
 }
 
 it("stages a complete encrypted vault without changing the authoritative files", async () => {

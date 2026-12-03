@@ -40,8 +40,9 @@ export type MigrationEvent =
 export type MigrationManager = {
   stage(
     input: { clientId: string; clientName: string; vault: PersistedVault },
-    isAuthorized?: () => boolean,
+    isAuthorized: () => boolean,
   ): Promise<MigrationStageResult>;
+  cancelForClient(clientId: string): boolean;
   resolve(decision: MigrationDecision): Promise<MigrationResolveResult>;
   status(migrationId: string): SyncMigrationStatus | undefined;
   snapshot(): MigrationSnapshot | undefined;
@@ -96,10 +97,22 @@ export function createMigrationManager(options: MigrationManagerOptions): Migrat
     };
   }
 
+  function cancelForClient(clientId: string): boolean {
+    if (pending?.clientId !== clientId) {
+      return false;
+    }
+    const staged = pending;
+    pending = undefined;
+    const status: SyncMigrationStatus = { status: "cancelled" };
+    remember(staged.migrationId, status);
+    notify({ type: "cancelled" });
+    return true;
+  }
+
   return {
     stage(input, isAuthorized) {
       return serialize(async () => {
-        if (isAuthorized?.() === false) {
+        if (!isAuthorized()) {
           return { ok: false, error: { code: "not-paired" } };
         }
         if (pending !== undefined && pending.clientId !== input.clientId) {
@@ -182,6 +195,8 @@ export function createMigrationManager(options: MigrationManagerOptions): Migrat
         return { ok: true, status };
       });
     },
+
+    cancelForClient,
 
     status(migrationId) {
       if (pending?.migrationId === migrationId) {

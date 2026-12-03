@@ -15,7 +15,6 @@ import { createPairingManager } from "@/main/pairing";
 import { createLastPagePreference } from "@/renderer/last-page";
 import { createDesktopStayKeyClient } from "@/renderer/stay-key-client";
 
-import { stubDialog } from "./dialog-stub";
 import { createTestProtector, hostPorts, loopbackBridge, onboarding } from "./helpers";
 
 import type { PairingManager } from "@/main/pairing";
@@ -96,9 +95,7 @@ it("系统凭据存储不可用时停用配对并说明原因", async () => {
   await host.handle({ type: "get-last-page" });
 });
 
-it("可以单独重命名和撤销一个扩展，撤销前说明离线限制并要求确认", async ({ onTestFinished }) => {
-  onTestFinished(stubDialog());
-
+it("可以单独重命名和撤销一个扩展，撤销前说明离线限制并要求确认", async () => {
   const pairing = pairingManager();
   const { host } = await unlockedApp(pairing);
   pairing.createCode();

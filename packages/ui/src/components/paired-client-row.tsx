@@ -76,11 +76,11 @@ export function PairedClientRow({
         <p id={`${id}-name`} className="min-w-0 wrap-anywhere text-sm font-medium text-foreground">
           {clientName}
         </p>
-        <span id={`${id}-device`} className="text-meta text-muted-foreground">
+        <span id={`${id}-device`} className="text-sm text-muted-foreground">
           设备 {shortId}
         </span>
       </div>
-      <div className="space-y-1 text-meta text-muted-foreground">
+      <div className="space-y-1 text-sm text-muted-foreground">
         <p>配对时间：{DATE_FORMAT.format(pairedAt)}</p>
         <p>
           最近连接：
