@@ -1,3 +1,4 @@
+import { SYNC_PROTOCOL_VERSION } from "@stay-key/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { connectClient, installRuntime, pairedClient } from "./chrome-runtime";
@@ -181,6 +182,286 @@ it("clears a revoked connection without deleting a vault that has not migrated",
   } finally {
     unsubscribe();
     connection.stop();
+  }
+});
+
+it("does not treat an ordinary update that removes every entry as a vault reset", async () => {
+  const runtime = installRuntime();
+  const envelope = await encryptedEnvelope("123456", [ENTRY]);
+  const service = await startTestService(undefined, envelope);
+  const { client, connection, unsubscribe } = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(client.getSnapshot().hasVault).toBe(true));
+    await expect(client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
+
+    service.setEnvelope(await remoteUpdate(envelope, "123456", [], 2));
+
+    await vi.waitFor(() => expect(client.getSnapshot().entries).toEqual([]));
+    expect(client.getSnapshot()).toMatchObject({ hasVault: true, unlocked: true });
+    expect(runtime.local()["stay-key.vault"]).toBeDefined();
+    expect(runtime.local()["stay-key.sync-cache"]).toBeDefined();
+  } finally {
+    unsubscribe();
+    connection.stop();
+  }
+});
+
+it("clears the cached vault and unlocked session when Desktop resets the vault online", async () => {
+  const runtime = installRuntime();
+  const service = await startTestService(undefined, await encryptedEnvelope("123456", [ENTRY]));
+  const { client, connection, unsubscribe } = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(client.getSnapshot().hasVault).toBe(true));
+    await expect(client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
+
+    service.resetVault();
+
+    await vi.waitFor(() =>
+      expect(client.getSnapshot()).toMatchObject({
+        hasVault: false,
+        unlocked: false,
+        entries: [],
+      }),
+    );
+    expect(runtime.local()).not.toHaveProperty("stay-key.vault");
+    expect(runtime.local()).not.toHaveProperty("stay-key.sync-cache");
+    expect(runtime.local()).not.toHaveProperty("stay-key.desktop-migration");
+    expect(runtime.session()).not.toHaveProperty("stay-key.unlocked-session");
+
+    await client.hydrate();
+    expect(client.getSnapshot()).toMatchObject({ hasVault: false, unlocked: false, entries: [] });
+  } finally {
+    unsubscribe();
+    connection.stop();
+  }
+});
+
+it("reports an explicit protocol incompatibility instead of ignoring a mismatched event", async () => {
+  installRuntime();
+  const service = await startTestService(undefined, await encryptedEnvelope("123456", [ENTRY]));
+  const { client, connection, unsubscribe } = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(client.getSnapshot().hasVault).toBe(true));
+
+    service.sendEvent({
+      protocolVersion: SYNC_PROTOCOL_VERSION + 1,
+      type: "ready",
+      syncRevision: 1,
+      authRevision: 1,
+    });
+
+    await vi.waitFor(() =>
+      expect(client.getSnapshot().sync).toMatchObject({
+        status: "disconnected",
+        readOnly: true,
+        incompatible: true,
+      }),
+    );
+    expect(client.getSnapshot().hasVault).toBe(true);
+  } finally {
+    unsubscribe();
+    connection.stop();
+  }
+});
+
+it("does not restore a vault from a PUT response that arrives after reset", async () => {
+  const runtime = installRuntime();
+  const request = fetch;
+  let responseReceived = () => {};
+  const received = new Promise<void>((resolve) => {
+    responseReceived = resolve;
+  });
+  let releaseResponse = () => {};
+  const blocked = new Promise<void>((resolve) => {
+    releaseResponse = resolve;
+  });
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await request(input, init);
+    if (init?.method === "PUT") {
+      responseReceived();
+      await blocked;
+    }
+    return response;
+  });
+
+  const service = await startTestService(undefined, await encryptedEnvelope("123456", [ENTRY]));
+  const { client, connection, unsubscribe } = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(client.getSnapshot().hasVault).toBe(true));
+    await expect(client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
+    const sessionId = client.getSnapshot().sessionId;
+    if (sessionId === undefined) {
+      throw new Error("expected an unlocked session");
+    }
+
+    const saving = client.saveEntries([ENTRY, { ...ENTRY, id: "entry-2" }], sessionId);
+    const rejected = expect(saving).rejects.toThrow(/Desktop 不可用/);
+    await received;
+    service.resetVault();
+    await vi.waitFor(() => expect(client.getSnapshot().hasVault).toBe(false));
+
+    releaseResponse();
+    await rejected;
+
+    expect(client.getSnapshot()).toMatchObject({ hasVault: false, unlocked: false, entries: [] });
+    expect(runtime.local()).not.toHaveProperty("stay-key.vault");
+    expect(runtime.local()).not.toHaveProperty("stay-key.sync-cache");
+    expect(runtime.session()).not.toHaveProperty("stay-key.unlocked-session");
+  } finally {
+    releaseResponse();
+    unsubscribe();
+    connection.stop();
+  }
+});
+
+it("ignores a delayed empty response after a newer vault has been applied", async () => {
+  installRuntime();
+  const request = fetch;
+  let delayFirstRead = false;
+  let responseReceived = () => {};
+  const received = new Promise<void>((resolve) => {
+    responseReceived = resolve;
+  });
+  let releaseResponse = () => {};
+  const blocked = new Promise<void>((resolve) => {
+    releaseResponse = resolve;
+  });
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (delayFirstRead && String(input).endsWith("/v1/envelope")) {
+      delayFirstRead = false;
+      const response = new Response(null, { status: 204 });
+      responseReceived();
+      await blocked;
+      return response;
+    }
+    return request(input, init);
+  });
+
+  const envelope = await encryptedEnvelope("123456", [ENTRY]);
+  const service = await startTestService(undefined, envelope);
+  const { client, connection, unsubscribe } = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(client.getSnapshot().hasVault).toBe(true));
+    await expect(client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
+
+    delayFirstRead = true;
+    const refresh = client.refreshSync?.();
+    await received;
+    service.setEnvelope(
+      await remoteUpdate(envelope, "123456", [ENTRY, { ...ENTRY, id: "entry-2" }], 2),
+    );
+    await vi.waitFor(() =>
+      expect(client.getSnapshot().entries).toEqual([ENTRY, { ...ENTRY, id: "entry-2" }]),
+    );
+
+    releaseResponse();
+    await refresh;
+
+    expect(client.getSnapshot()).toMatchObject({
+      hasVault: true,
+      unlocked: true,
+      entries: [ENTRY, { ...ENTRY, id: "entry-2" }],
+    });
+  } finally {
+    releaseResponse();
+    unsubscribe();
+    connection.stop();
+  }
+});
+
+it("clears an offline cache after reconnecting to a reset Desktop and after worker restart", async () => {
+  const runtime = installRuntime();
+  const service = await startTestService(undefined, await encryptedEnvelope("123456", [ENTRY]));
+  const first = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(first.client.getSnapshot().hasVault).toBe(true));
+    await expect(first.client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
+    service.dropConnections();
+    await vi.waitFor(() => expect(first.client.getSnapshot().sync.status).toBe("disconnected"));
+    service.resetVault();
+
+    await first.client.refreshSync?.();
+    await vi.waitFor(() =>
+      expect(first.client.getSnapshot()).toMatchObject({
+        hasVault: false,
+        unlocked: false,
+        entries: [],
+      }),
+    );
+    expect(runtime.local()).not.toHaveProperty("stay-key.vault");
+    expect(runtime.local()).not.toHaveProperty("stay-key.sync-cache");
+    expect(runtime.session()).not.toHaveProperty("stay-key.unlocked-session");
+  } finally {
+    first.unsubscribe();
+    first.connection.stop();
+  }
+
+  vi.resetModules();
+  const restarted = await connectClient(service.url);
+  try {
+    await vi.waitFor(() =>
+      expect(restarted.client.getSnapshot()).toMatchObject({
+        hasVault: false,
+        unlocked: false,
+        entries: [],
+      }),
+    );
+    await restarted.client.hydrate();
+    expect(restarted.client.getSnapshot()).toMatchObject({ hasVault: false, unlocked: false });
+  } finally {
+    restarted.unsubscribe();
+    restarted.connection.stop();
+  }
+});
+
+it("does not automatically resubmit a pending migration after a vault reset", async () => {
+  const runtime = installRuntime();
+  const { createVault } = await import("../src/shared/vault/vault");
+  await createVault({
+    pin: "123456",
+    recoveryQuestion: "First pet",
+    recoveryAnswer: "Mochi the cat",
+  });
+  const service = await startTestService(undefined, await encryptedEnvelope("654321", [ENTRY]));
+  const first = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(service.migrations).toHaveLength(1));
+    expect(first.client.getSnapshot().migration?.status).toBe("pending");
+
+    service.resetVault();
+
+    await vi.waitFor(() =>
+      expect(runtime.local()["stay-key.desktop-migration"]).toMatchObject({
+        status: "failed",
+        reason: "declined",
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(first.client.getSnapshot().migration).toMatchObject({
+        status: "failed",
+        reason: "declined",
+      }),
+    );
+    expect(first.client.getSnapshot()).toMatchObject({ hasVault: true, unlocked: false });
+  } finally {
+    first.unsubscribe();
+    first.connection.stop();
+  }
+
+  vi.resetModules();
+  const restarted = await connectClient(service.url);
+  try {
+    await vi.waitFor(() => expect(restarted.client.getSnapshot().sync.status).toBe("connected"));
+    await vi.waitFor(() =>
+      expect(restarted.client.getSnapshot().migration).toMatchObject({
+        status: "failed",
+        reason: "declined",
+      }),
+    );
+    expect(service.migrations).toHaveLength(1);
+  } finally {
+    restarted.unsubscribe();
+    restarted.connection.stop();
   }
 });
 

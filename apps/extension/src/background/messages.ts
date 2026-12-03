@@ -146,12 +146,13 @@ function syncStatus(): SyncStatus {
 
 function syncState(): StayKeyState["sync"] {
   const status = syncStatus();
-  const { cachedAt, conflict } = activeConnection.getState();
+  const { cachedAt, conflict, incompatible } = activeConnection.getState();
   return {
     status,
-    readOnly: status === "connecting" || status === "disconnected",
+    readOnly: status === "connecting" || status === "disconnected" || incompatible === true,
     ...(cachedAt === undefined ? {} : { cachedAt }),
     ...(conflict === undefined ? {} : { conflict }),
+    ...(incompatible ? { incompatible: true } : {}),
   };
 }
 
@@ -501,6 +502,7 @@ export function registerVaultMessages(
   };
   const unsubscribe = chromeVaultSession.subscribe(broadcast);
   const stopConnection = connection.subscribe(() => {
+    void migration.refresh().catch(() => undefined);
     void allocateRevision()
       .then(() => broadcast())
       .catch(() => undefined);

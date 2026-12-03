@@ -31,7 +31,8 @@ export function SyncStatusBanner() {
     return null;
   }
 
-  const offline = sync.status === "disconnected";
+  const incompatible = sync.incompatible === true;
+  const offline = sync.status === "disconnected" && !incompatible;
   const conflicted = sync.conflict !== undefined;
 
   const refresh = async () => {
@@ -78,7 +79,7 @@ export function SyncStatusBanner() {
         className="flex shrink-0 items-center gap-2 border-b border-border bg-secondary/60 px-4 py-2 text-meta text-muted-foreground"
       >
         <span className="min-w-0 flex-1 truncate">
-          {statusLabel(sync.status)}
+          {incompatible ? "同步协议不兼容，请升级 Desktop 与扩展" : statusLabel(sync.status)}
           {sync.readOnly ? " · 只读" : ""}
           {sync.cachedAt !== undefined ? ` · 最近缓存 ${cacheTime(sync.cachedAt)}` : ""}
         </span>

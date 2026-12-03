@@ -5,7 +5,9 @@ import path from "node:path";
 
 import {
   SYNC_PROTOCOL_VERSION,
+  SYNC_PROTOCOL_VERSION_HEADER,
   SYNC_SERVICE_PATHS,
+  SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM,
   syncMigrationStatusPath,
 } from "@stay-key/protocol";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -115,6 +117,7 @@ function url(pathname: string): string {
 
 function submit(body: unknown, authorized = true): Promise<Response> {
   const headers = new Headers({ "content-type": "application/json" });
+  headers.set(SYNC_PROTOCOL_VERSION_HEADER, String(SYNC_PROTOCOL_VERSION));
   if (authorized) {
     headers.set("authorization", `Bearer ${token}`);
   }
@@ -127,7 +130,10 @@ function submit(body: unknown, authorized = true): Promise<Response> {
 
 function status(migrationId: string): Promise<Response> {
   return fetch(url(syncMigrationStatusPath(migrationId)), {
-    headers: { authorization: `Bearer ${token}` },
+    headers: {
+      authorization: `Bearer ${token}`,
+      [SYNC_PROTOCOL_VERSION_HEADER]: String(SYNC_PROTOCOL_VERSION),
+    },
   });
 }
 
@@ -255,12 +261,12 @@ it("rejects corrupted, unknown-field, and incompatible migration payloads withou
   });
   expect(unknownBody).not.toContain("hunter2");
 
-  const incompatible = await submit({ protocolVersion: 2, vault });
+  const incompatible = await submit({ protocolVersion: SYNC_PROTOCOL_VERSION + 1, vault });
   expect(incompatible.status).toBe(426);
   expect(await incompatible.json()).toEqual({
     code: "protocol-incompatible",
-    supportedProtocolVersion: 1,
-    receivedProtocolVersion: 2,
+    supportedProtocolVersion: SYNC_PROTOCOL_VERSION,
+    receivedProtocolVersion: SYNC_PROTOCOL_VERSION + 1,
   });
 
   expect(migrations.snapshot()).toBeUndefined();
@@ -269,13 +275,18 @@ it("rejects corrupted, unknown-field, and incompatible migration payloads withou
 it("notifies connected clients when a migration becomes authoritative", async () => {
   service = await start();
   const socket = new WebSocket(
-    `ws://127.0.0.1:${String(service.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(token)}`,
+    `ws://127.0.0.1:${String(service.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(token)}&${SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM}=${String(SYNC_PROTOCOL_VERSION)}`,
   );
   const ready = new Promise<unknown>((resolve) => {
     socket.once("message", (data) => resolve(JSON.parse(data.toString())));
   });
   await once(socket, "open");
-  expect(await ready).toEqual({ type: "ready", syncRevision: 0, authRevision: 0 });
+  expect(await ready).toEqual({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    type: "ready",
+    syncRevision: 0,
+    authRevision: 0,
+  });
 
   const updated = new Promise<unknown>((resolve) => {
     socket.once("message", (data) => resolve(JSON.parse(data.toString())));
@@ -283,6 +294,11 @@ it("notifies connected clients when a migration becomes authoritative", async ()
   await stage();
   await migrations.resolve("adopt-extension");
 
-  expect(await updated).toEqual({ type: "envelope-updated", syncRevision: 1, authRevision: 1 });
+  expect(await updated).toEqual({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    type: "envelope-updated",
+    syncRevision: 1,
+    authRevision: 1,
+  });
   socket.close();
 });

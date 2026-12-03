@@ -22,6 +22,7 @@ const MIGRATION_FAILURE_MESSAGE: Record<MigrationFailureReason, string> = {
   busy: "Desktop 正在处理另一台设备的迁移请求，请稍后重试。",
   declined: "Desktop 选择保留自己的保险库，或取消了这次迁移。本机保险库未改动。",
   invalid: "Desktop 拒绝了迁移请求或已不再认识它。本机保险库未改动，可重新发起迁移。",
+  incompatible: "同步协议不兼容，请升级 Desktop 与扩展后重试。本机保险库未改动。",
   unavailable: "无法连接 Desktop，或 Desktop 暂时无法接收迁移。本机保险库未改动。",
 };
 

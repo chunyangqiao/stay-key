@@ -1,6 +1,7 @@
 import {
   MIGRATION_SOURCES,
   SYNC_PROTOCOL_VERSION,
+  SYNC_PROTOCOL_VERSION_HEADER,
   parseSyncEnvelope,
   parseSyncMigrationStatusResponse,
   syncMigrationSubmissionSchema,
@@ -135,6 +136,7 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
         method: "POST",
         headers: {
           authorization: `Bearer ${granted.token}`,
+          [SYNC_PROTOCOL_VERSION_HEADER]: String(SYNC_PROTOCOL_VERSION),
           "content-type": "application/json",
         },
         body: JSON.stringify({ protocolVersion: SYNC_PROTOCOL_VERSION, vault }),
@@ -189,7 +191,10 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
     let response: Response;
     try {
       response = await request(envelopeUrl(serviceUrl), {
-        headers: { authorization: `Bearer ${granted.token}` },
+        headers: {
+          authorization: `Bearer ${granted.token}`,
+          [SYNC_PROTOCOL_VERSION_HEADER]: String(SYNC_PROTOCOL_VERSION),
+        },
       });
     } catch {
       return false;
@@ -227,7 +232,10 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
     let response: Response;
     try {
       response = await request(migrationStatusUrl(serviceUrl, record.migrationId), {
-        headers: { authorization: `Bearer ${granted.token}` },
+        headers: {
+          authorization: `Bearer ${granted.token}`,
+          [SYNC_PROTOCOL_VERSION_HEADER]: String(SYNC_PROTOCOL_VERSION),
+        },
       });
     } catch {
       return;
@@ -308,7 +316,22 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
       });
     },
     refresh() {
-      return runExclusive(poll);
+      return runExclusive(async () => {
+        record = await recordFromStorage();
+        if (record?.status === "failed") {
+          setState({ status: "failed", reason: record.reason });
+          return;
+        }
+        if (record?.status === "completed") {
+          setState({ status: "completed", source: record.source });
+          return;
+        }
+        if (record === undefined) {
+          setState(undefined);
+          return;
+        }
+        await poll();
+      });
     },
     retry() {
       return runExclusive(async () => {
@@ -335,7 +358,10 @@ function submissionFailure(status: number): MigrationFailureReason {
   if (status === 409) {
     return "busy";
   }
-  if (status === 400 || status === 401 || status === 426) {
+  if (status === 426) {
+    return "incompatible";
+  }
+  if (status === 400 || status === 401) {
     return "invalid";
   }
   return "unavailable";

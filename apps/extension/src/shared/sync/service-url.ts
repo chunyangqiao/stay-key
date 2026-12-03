@@ -1,7 +1,9 @@
 import {
+  SYNC_PROTOCOL_VERSION,
   SYNC_SERVICE_HOST,
   SYNC_SERVICE_PATHS,
   SYNC_SERVICE_PORT,
+  SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM,
   SYNC_WEBSOCKET_TOKEN_PARAM,
   syncMigrationStatusPath,
 } from "@stay-key/protocol";
@@ -19,7 +21,10 @@ export function pairingUrl(serviceUrl: string): string {
 export function eventsUrl(serviceUrl: string, token: string): string {
   const url = new URL(SYNC_SERVICE_PATHS.events.slice(1), serviceBase(serviceUrl));
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-  url.search = new URLSearchParams({ [SYNC_WEBSOCKET_TOKEN_PARAM]: token }).toString();
+  url.search = new URLSearchParams({
+    [SYNC_WEBSOCKET_TOKEN_PARAM]: token,
+    [SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM]: String(SYNC_PROTOCOL_VERSION),
+  }).toString();
   return url.href;
 }
 

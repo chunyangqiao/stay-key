@@ -27,6 +27,7 @@ export type ClientRequest =
     }
   | { type: "update-settings"; partial: Parameters<StayKeyClient["updateSettings"]>[0] }
   | { type: "reset-pin"; pin: string }
+  | { type: "reset-vault"; sessionId: string }
   | { type: "update-recovery"; question: string; answer: string }
   | { type: "create-pairing-code" }
   | { type: "rename-paired-client"; clientId: string; clientName: string; sessionId: string }

@@ -14,6 +14,7 @@ export const panelPaths = {
   settingsClipboard: "/settings/clipboard",
   settingsAbout: "/settings/about",
   settingsRecovery: "/settings/recovery",
+  settingsReset: "/settings/reset",
   settingsPairing: "/settings/pairing",
 } as const;
 

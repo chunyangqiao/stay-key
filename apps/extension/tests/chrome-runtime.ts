@@ -62,7 +62,7 @@ export function installRuntime() {
         }),
     },
   });
-  return { local: () => local };
+  return { local: () => local, session: () => session };
 }
 
 export async function connectClient(serviceUrl: string) {

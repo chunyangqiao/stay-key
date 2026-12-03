@@ -2,7 +2,12 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 
 import { createVaultService, encryptVaultPayload } from "@stay-key/core";
-import { SYNC_PROTOCOL_VERSION, SYNC_SERVICE_PATHS, parseSyncEnvelope } from "@stay-key/protocol";
+import {
+  SYNC_PROTOCOL_VERSION,
+  SYNC_SERVICE_PATHS,
+  SYNC_VAULT_RESET_HEADER,
+  parseSyncEnvelope,
+} from "@stay-key/protocol";
 import { WebSocketServer } from "ws";
 
 import type { PersistedVault, VaultEntry } from "@stay-key/core";
@@ -21,6 +26,8 @@ export type TestService = {
   submissions: SyncEnvelope[];
   currentEnvelope(): SyncEnvelope | undefined;
   setEnvelope(envelope: SyncEnvelope, options?: { broadcast?: boolean }): void;
+  resetVault(): void;
+  sendEvent(event: unknown): void;
   revokePairing(): void;
   dropConnections(): void;
   stop(): Promise<void>;
@@ -98,6 +105,7 @@ export async function startTestService(
   const submissions: SyncEnvelope[] = [];
   const sockets = new Set<WebSocket>();
   let envelope = initialEnvelope;
+  let resetRevision: { syncRevision: number; authRevision: number } | undefined;
   let revoked = false;
   let stopping: Promise<void> | undefined;
   const server = createServer((request, response) => {
@@ -108,7 +116,9 @@ export async function startTestService(
         return;
       }
       if (envelope === undefined) {
-        response.writeHead(204).end();
+        response
+          .writeHead(204, resetRevision === undefined ? {} : { [SYNC_VAULT_RESET_HEADER]: "true" })
+          .end();
         return;
       }
       response.writeHead(200, { "content-type": "application/json" });
@@ -130,8 +140,8 @@ export async function startTestService(
             response.end(JSON.stringify(parsed.error));
             return;
           }
-          const currentRevision = envelope?.syncRevision ?? 0;
-          const currentAuthRevision = envelope?.authRevision ?? 0;
+          const currentRevision = envelope?.syncRevision ?? resetRevision?.syncRevision ?? 0;
+          const currentAuthRevision = envelope?.authRevision ?? resetRevision?.authRevision ?? 0;
           if (
             parsed.envelope.syncRevision !== currentRevision ||
             parsed.envelope.authRevision < currentAuthRevision
@@ -152,9 +162,11 @@ export async function startTestService(
           };
           submissions.push(parsed.envelope);
           envelope = committed;
+          resetRevision = undefined;
           response.writeHead(200, { "content-type": "application/json" });
           response.end(JSON.stringify(committed));
           const payload = JSON.stringify({
+            protocolVersion: SYNC_PROTOCOL_VERSION,
             type: "envelope-updated",
             syncRevision: committed.syncRevision,
             authRevision: committed.authRevision,
@@ -209,9 +221,10 @@ export async function startTestService(
     socket.on("close", () => sockets.delete(socket));
     socket.send(
       JSON.stringify({
-        type: "ready",
-        syncRevision: envelope?.syncRevision ?? 0,
-        authRevision: envelope?.authRevision ?? 0,
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        type: resetRevision === undefined ? "ready" : "vault-reset",
+        syncRevision: envelope?.syncRevision ?? resetRevision?.syncRevision ?? 0,
+        authRevision: envelope?.authRevision ?? resetRevision?.authRevision ?? 0,
       }),
     );
   });
@@ -235,14 +248,37 @@ export async function startTestService(
     },
     setEnvelope(next, options) {
       envelope = next;
+      resetRevision = undefined;
       if (options?.broadcast === false) {
         return;
       }
       const payload = JSON.stringify({
+        protocolVersion: SYNC_PROTOCOL_VERSION,
         type: "envelope-updated",
         syncRevision: next.syncRevision,
         authRevision: next.authRevision,
       });
+      for (const socket of sockets) {
+        socket.send(payload);
+      }
+    },
+    resetVault() {
+      resetRevision = {
+        syncRevision: (envelope?.syncRevision ?? resetRevision?.syncRevision ?? 0) + 1,
+        authRevision: (envelope?.authRevision ?? resetRevision?.authRevision ?? 0) + 1,
+      };
+      envelope = undefined;
+      const payload = JSON.stringify({
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        type: "vault-reset",
+        ...resetRevision,
+      });
+      for (const socket of sockets) {
+        socket.send(payload);
+      }
+    },
+    sendEvent(event) {
+      const payload = JSON.stringify(event);
       for (const socket of sockets) {
         socket.send(payload);
       }

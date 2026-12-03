@@ -1,7 +1,7 @@
 import { once } from "node:events";
 
 import { createVaultService, resetPinVault, updateRecoveryVault } from "@stay-key/core";
-import { SYNC_SERVICE_PATHS } from "@stay-key/protocol";
+import { SYNC_PROTOCOL_VERSION, SYNC_SERVICE_PATHS } from "@stay-key/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
@@ -96,7 +96,12 @@ it("连接状态下保存条目会提交到 Desktop 并更新会话与缓存", a
 
     const updated = nextEvent(observer);
     await expect(client.saveEntries([ENTRY, REMOTE_ENTRY], sessionId)).resolves.toBe(true);
-    expect(await updated).toEqual({ type: "envelope-updated", syncRevision: 2, authRevision: 1 });
+    expect(await updated).toEqual({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      type: "envelope-updated",
+      syncRevision: 2,
+      authRevision: 1,
+    });
     expect(service.submissions).toHaveLength(1);
     expect(service.submissions[0]?.syncRevision).toBe(1);
     expect(client.getSnapshot().entries).toEqual([ENTRY, REMOTE_ENTRY]);
@@ -407,7 +412,12 @@ it("重设 PIN 提交认证修订提升，自身会话保持解锁且新 PIN 生
 
     const updated = nextEvent(observer);
     await expect(client.resetPin("654321")).resolves.toBe(true);
-    expect(await updated).toEqual({ type: "envelope-updated", syncRevision: 2, authRevision: 2 });
+    expect(await updated).toEqual({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      type: "envelope-updated",
+      syncRevision: 2,
+      authRevision: 2,
+    });
     expect(service.submissions[0]?.authRevision).toBe(2);
     expect(client.getSnapshot().unlocked).toBe(true);
     expect(client.getSnapshot().entries).toEqual([ENTRY]);

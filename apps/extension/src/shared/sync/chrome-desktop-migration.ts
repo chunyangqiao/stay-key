@@ -40,6 +40,10 @@ export async function removeMigrationRecord(): Promise<void> {
   await chrome.storage.local.remove(MIGRATION_RECORD_KEY);
 }
 
+export async function declineDesktopMigration(): Promise<void> {
+  await writeMigrationRecord({ status: "failed", reason: "declined" });
+}
+
 export function withDesktopMigration<T>(action: () => Promise<T>): Promise<T> {
   return navigator.locks.request(MIGRATION_RECORD_KEY, action);
 }

@@ -67,12 +67,12 @@ describe("parseSyncEnvelope", () => {
   });
 
   it("rejects an unknown required protocol version as incompatible", () => {
-    expect(parseSyncEnvelope({ ...envelope, protocolVersion: 2 })).toEqual({
+    expect(parseSyncEnvelope({ ...envelope, protocolVersion: SYNC_PROTOCOL_VERSION + 1 })).toEqual({
       ok: false,
       error: {
         code: "protocol-incompatible",
-        supportedProtocolVersion: 1,
-        receivedProtocolVersion: 2,
+        supportedProtocolVersion: SYNC_PROTOCOL_VERSION,
+        receivedProtocolVersion: SYNC_PROTOCOL_VERSION + 1,
       },
     });
   });
