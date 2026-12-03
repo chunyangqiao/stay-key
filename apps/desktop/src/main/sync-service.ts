@@ -325,6 +325,7 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
   });
 
   const unsubscribeRevocation = pairing.subscribeRevocation((clientId) => {
+    migrations.cancelForClient(clientId);
     for (const [socket, owner] of eventClients) {
       if (owner === clientId) {
         socket.terminate();

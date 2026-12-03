@@ -216,6 +216,20 @@ it("rejects a migration queued behind revocation without occupying the pending s
   expect(migrations.snapshot()).toBeUndefined();
 });
 
+it("cancels an already staged migration when its client is revoked", async () => {
+  service = await start();
+  const migrationId = await stage();
+  const clientId = pairing.snapshot().clients[0]?.clientId;
+  if (clientId === undefined) {
+    throw new Error("expected a paired client");
+  }
+
+  await expect(pairing.revokeClient(clientId)).resolves.toBe(true);
+
+  expect(migrations.snapshot()).toBeUndefined();
+  expect(migrations.status(migrationId)).toEqual({ status: "cancelled" });
+});
+
 it("rejects corrupted, unknown-field, and incompatible migration payloads without staging", async () => {
   service = await start();
 

@@ -633,11 +633,14 @@ it("迁移需在解锁的 Desktop 上确认，采用扩展保险库后清除当�
   });
   const host = createClientHost({ ...ports, migrations });
   const created = await createVaultService(ports.vaultStorage).createVault(onboarding);
-  await migrations.stage({
-    clientId: "client-1",
-    clientName: "工作资料",
-    vault: created.vault,
-  });
+  await migrations.stage(
+    {
+      clientId: "client-1",
+      clientName: "工作资料",
+      vault: created.vault,
+    },
+    () => true,
+  );
 
   const hydrated = await host.handle({ type: "hydrate" });
   expect(hydrated).toMatchObject({
@@ -662,11 +665,14 @@ it("迁移需在解锁的 Desktop 上确认，采用扩展保险库后清除当�
     state: { unlocked: true, migration: undefined },
   });
 
-  await migrations.stage({
-    clientId: "client-1",
-    clientName: "工作资料",
-    vault: created.vault,
-  });
+  await migrations.stage(
+    {
+      clientId: "client-1",
+      clientName: "工作资料",
+      vault: created.vault,
+    },
+    () => true,
+  );
   expect(
     await host.handle({ type: "resolve-migration", decision: "adopt-extension" }),
   ).toMatchObject({
