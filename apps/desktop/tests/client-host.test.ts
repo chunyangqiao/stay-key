@@ -382,6 +382,47 @@ it("手动锁定、系统锁屏与空闲锁定都清除秘密并拒绝后续操�
   }
 });
 
+it("整库重置要求当前解锁会话，成功后磁盘与重启状态都不再保留保险库", async () => {
+  const { ports } = fakePorts();
+  const { host, sessionId } = await unlockedHost(ports);
+  await host.handle({ type: "save-entries", entries: [entry], sessionId });
+  await host.handle({ type: "lock" });
+
+  expect(await host.handle({ type: "reset-vault", sessionId })).toEqual({
+    ok: false,
+    error: "请先解锁保险库",
+  });
+  const restarted = createClientHost(restartedPorts(ports));
+  await restarted.handle({ type: "hydrate" });
+  expect(await restarted.handle({ type: "unlock-pin", pin: onboarding.pin })).toMatchObject({
+    ok: true,
+    result: { ok: true },
+    state: { entries: [entry] },
+  });
+
+  const unlocked = await restarted.handle({ type: "unlock-pin", pin: onboarding.pin });
+  if (!unlocked.ok || unlocked.state.sessionId === undefined) {
+    throw new Error("expected an unlocked session");
+  }
+  expect(await restarted.handle({ type: "reset-vault", sessionId: "stale-session" })).toEqual({
+    ok: false,
+    error: "请先解锁保险库",
+  });
+  expect(
+    await restarted.handle({ type: "reset-vault", sessionId: unlocked.state.sessionId }),
+  ).toMatchObject({
+    ok: true,
+    result: true,
+    state: { hasVault: false, unlocked: false, entries: [] },
+  });
+
+  const afterReset = createClientHost(restartedPorts(ports));
+  expect(await afterReset.handle({ type: "hydrate" })).toMatchObject({
+    ok: true,
+    state: { hasVault: false, unlocked: false, entries: [] },
+  });
+});
+
 it("解锁会话只存在于进程内存，磁盘上没有明文秘密", async () => {
   const { ports } = fakePorts();
   const { host, sessionId } = await unlockedHost(ports);
@@ -612,6 +653,47 @@ it("系统凭据存储不可用时，Desktop 报告配对已停用", async () =>
     result: { ok: false, error: { code: "pairing-unavailable" } },
     state: { pairing: { credentialStorageAvailable: false } },
   });
+});
+
+it("整库重置取消待确认迁移，旧扩展保险库不会重新成为权威", async () => {
+  const { ports } = fakePorts();
+  const storage = createFileEnvelopeStorage(
+    ports.vaultStorage,
+    path.join(userDataDir, "sync-state.json"),
+  );
+  const serialize = createSerialQueue();
+  const migrations = createMigrationManager({
+    storage,
+    serialize,
+    retainVault: (vault) =>
+      writeFileAtomic(
+        path.join(userDataDir, "vault.before-migration-m-1.json"),
+        JSON.stringify(vault),
+      ),
+    createId: () => "m-1",
+  });
+  const host = createClientHost({
+    ...ports,
+    envelopes: storage,
+    migrations,
+    serializeVault: serialize,
+  });
+  const created = await createVaultService(ports.vaultStorage).createVault(onboarding);
+  await migrations.stage(
+    { clientId: "client-1", clientName: "工作资料", vault: created.vault },
+    () => true,
+  );
+  const unlocked = await host.handle({ type: "unlock-pin", pin: onboarding.pin });
+  if (!unlocked.ok || unlocked.state.sessionId === undefined) {
+    throw new Error("expected an unlocked session");
+  }
+  expect(migrations.snapshot()).toBeDefined();
+
+  expect(
+    await host.handle({ type: "reset-vault", sessionId: unlocked.state.sessionId }),
+  ).toMatchObject({ ok: true, result: true, state: { hasVault: false, unlocked: false } });
+  expect(migrations.snapshot()).toBeUndefined();
+  expect(migrations.status("m-1")).toEqual({ status: "cancelled" });
 });
 
 it("迁移需在解锁的 Desktop 上确认，采用扩展保险库后清除当前解锁会话", async () => {

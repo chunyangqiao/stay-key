@@ -57,6 +57,7 @@ let statePath: string;
 let archivePath: string;
 let storage: EnvelopeStorage;
 let migrations: MigrationManager;
+let serialize: ReturnType<typeof createSerialQueue>;
 let counter: number;
 
 beforeEach(async () => {
@@ -64,7 +65,7 @@ beforeEach(async () => {
   vaultPath = path.join(dir, "vault.json");
   statePath = path.join(dir, "sync-state.json");
   archivePath = path.join(dir, "vault.before-migration-m-1.json");
-  const serialize = createSerialQueue();
+  serialize = createSerialQueue();
   storage = createFileEnvelopeStorage(createFileVaultStorage(vaultPath), statePath);
   counter = 0;
   migrations = createMigrationManager({
@@ -158,6 +159,24 @@ it("cancels a staged migration without touching either vault", async () => {
   expect(await storage.read()).toMatchObject({ syncRevision: 4, vault: desktopVault });
   expect(migrations.status("m-1")).toEqual({ status: "cancelled" });
   await expect(readFile(archivePath, "utf8")).rejects.toThrow();
+});
+
+it("rejects a migration queued behind a whole-vault reset", async () => {
+  let release = () => {};
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const resetBarrier = serialize(async () => {
+    await blocked;
+  });
+  const staging = stage(extensionVault);
+
+  expect(migrations.cancelPending()).toBe(false);
+  release();
+  await resetBarrier;
+
+  expect(await staging).toEqual({ ok: false, error: { code: "migration-busy" } });
+  expect(migrations.snapshot()).toBeUndefined();
 });
 
 it("rejects a corrupted encrypted vault before it can be confirmed", async () => {

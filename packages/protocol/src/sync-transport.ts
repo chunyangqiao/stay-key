@@ -1,8 +1,7 @@
 import { z } from "zod";
 
+import { SYNC_PROTOCOL_VERSION } from "./sync-envelope";
 import { authRevisionSchema, syncRevisionSchema } from "./sync-revision";
-
-import type { SYNC_PROTOCOL_VERSION } from "./sync-envelope";
 
 export const SYNC_SERVICE_HOST = "127.0.0.1";
 export const SYNC_SERVICE_PORT = 58321;
@@ -16,6 +15,9 @@ export const SYNC_SERVICE_PATHS = {
 } as const;
 
 export const SYNC_WEBSOCKET_TOKEN_PARAM = "token";
+export const SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM = "protocolVersion";
+export const SYNC_PROTOCOL_VERSION_HEADER = "x-stay-key-protocol-version";
+export const SYNC_VAULT_RESET_HEADER = "x-stay-key-vault-reset";
 
 export function syncMigrationStatusPath(migrationId: string): string {
   return `${SYNC_SERVICE_PATHS.migration}/${encodeURIComponent(migrationId)}`;
@@ -27,7 +29,8 @@ export type SyncServiceHealth = {
 
 export const syncEventSchema = z
   .object({
-    type: z.enum(["ready", "envelope-updated"]),
+    protocolVersion: z.literal(SYNC_PROTOCOL_VERSION),
+    type: z.enum(["ready", "envelope-updated", "vault-reset"]),
     syncRevision: syncRevisionSchema,
     authRevision: authRevisionSchema,
   })

@@ -61,6 +61,7 @@ const requestSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("update-settings"), partial: vaultSettingsSchema.partial() }),
   z.object({ type: z.literal("reset-pin"), pin: z.string() }),
+  z.object({ type: z.literal("reset-vault"), sessionId: z.string() }),
   z.object({ type: z.literal("update-recovery"), question: z.string(), answer: z.string() }),
   z.object({ type: z.literal("create-pairing-code") }),
   z.object({
@@ -111,6 +112,7 @@ const APP_PATHS = new Set<string>([
   panelPaths.settingsClipboard,
   panelPaths.settingsAbout,
   panelPaths.settingsRecovery,
+  panelPaths.settingsReset,
   panelPaths.settingsPairing,
 ]);
 
@@ -344,10 +346,10 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
       case "hydrate": {
         await ensurePreferences();
         await session.hydrate();
-        const envelope = await ports.envelopes?.read();
-        ports.pairing?.setSyncRevision(envelope?.syncRevision);
-        if (envelope !== undefined) {
-          lastAuthRevision = Math.max(lastAuthRevision, envelope.authRevision);
+        const syncState = await ports.envelopes?.readState();
+        ports.pairing?.setSyncRevision(syncState?.syncRevision);
+        if (syncState !== undefined) {
+          lastAuthRevision = Math.max(lastAuthRevision, syncState.authRevision);
         }
         return undefined;
       }
@@ -498,6 +500,25 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
             vaultService.resetPin({ dek, vault, pin: request.pin }, stillCurrent),
           ),
         );
+      case "reset-vault": {
+        await checkIdleNow(false);
+        if (!isAuthorized(request.sessionId)) {
+          throw new Error("请先解锁保险库");
+        }
+        pendingRemoteEnvelope = undefined;
+        ports.migrations?.cancelPending();
+        lockReason = undefined;
+        await session.lock();
+        await ports.vaultStorage.clear();
+        const state = await ports.envelopes?.readState();
+        if (state !== undefined) {
+          lastAuthRevision = Math.max(lastAuthRevision, state.authRevision);
+        }
+        await session.hydrate();
+        ports.pairing?.clearCode();
+        broadcast();
+        return true;
+      }
       case "update-recovery":
         return updateVault(({ dek, vault }, stillCurrent) =>
           withAuthRevisionBump(() =>
@@ -578,6 +599,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
       case "unlock-recovery":
       case "save-entries":
       case "reset-pin":
+      case "reset-vault":
       case "update-recovery":
       case "rename-paired-client":
       case "revoke-paired-client":

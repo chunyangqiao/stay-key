@@ -20,14 +20,16 @@ export function createSyncedVaultStorage(options: SyncedVaultStorageOptions): Sy
 
   return {
     read: () => vaultStorage.read(),
-    clear: () => vaultStorage.clear(),
+    async clear() {
+      await storage.reset();
+    },
     async write(vault: PersistedVault) {
-      const current = await storage.read();
-      const bump = bumpAuthRevision || current === undefined;
+      const current = await storage.readState();
+      const bump = bumpAuthRevision || current.authRevision === 0;
       const envelope: SyncEnvelope = {
         protocolVersion: SYNC_PROTOCOL_VERSION,
-        syncRevision: (current?.syncRevision ?? 0) + 1,
-        authRevision: (current?.authRevision ?? 0) + (bump ? 1 : 0),
+        syncRevision: current.syncRevision + 1,
+        authRevision: current.authRevision + (bump ? 1 : 0),
         vault,
       };
       await storage.write(envelope, { local: true });

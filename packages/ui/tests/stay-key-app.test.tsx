@@ -70,6 +70,10 @@ function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
       return true;
     }),
     resetPin: vi.fn(async () => true),
+    resetVault: vi.fn<NonNullable<StayKeyClient["resetVault"]>>(async () => {
+      update({ hasVault: false, unlocked: false, sessionId: undefined, entries: [] });
+      return true;
+    }),
     updateRecoveryCredentials: vi.fn(async () => true),
     pairDesktop: vi.fn<NonNullable<StayKeyClient["pairDesktop"]>>(async (code) => {
       if (code.replace(/[\s-]/g, "").toUpperCase() !== "ABCD2345") {
@@ -250,6 +254,36 @@ it("routes recovery unlock to PIN reset instead of home", async () => {
   fireEvent.click(screen.getByRole("button", { name: "验证并继续" }));
 
   expect(await screen.findByRole("heading", { name: "设置新的 PIN 码" })).toBeTruthy();
+});
+
+it("shows an explicit upgrade message when the sync protocol is incompatible", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    sync: { status: "disconnected", readOnly: true, incompatible: true },
+  });
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByText(/同步协议不兼容，请升级 Desktop 与扩展/)).toBeTruthy();
+});
+
+it("requires explicit confirmation before resetting the vault", async () => {
+  const client = fakeClient({ unlocked: true });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+  fireEvent.click(await screen.findByRole("button", { name: /重置保险库/ }));
+  expect(await screen.findByRole("heading", { name: "重置保险库", level: 1 })).toBeTruthy();
+
+  const reset = screen.getByRole("button", { name: "重置保险库" });
+  expect(reset.hasAttribute("disabled")).toBe(true);
+  expect(client.resetVault).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole("checkbox", { name: /我已了解风险/ }));
+  expect(reset.hasAttribute("disabled")).toBe(false);
+  fireEvent.click(reset);
+
+  expect(await screen.findByRole("button", { name: "开始设置" })).toBeTruthy();
+  expect(client.resetVault).toHaveBeenCalledWith("session-1");
 });
 
 it("reports app navigation to the host while unlocked and stays silent when locked", async () => {

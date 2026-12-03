@@ -12,7 +12,13 @@ import type { MigrationSource, SyncConflict } from "@stay-key/protocol";
 export type SyncStatus = "local-only" | "unpaired" | "connecting" | "connected" | "disconnected";
 export type LockReason = "user" | "idle" | "system";
 
-export const MIGRATION_FAILURE_REASONS = ["busy", "declined", "invalid", "unavailable"] as const;
+export const MIGRATION_FAILURE_REASONS = [
+  "busy",
+  "declined",
+  "invalid",
+  "incompatible",
+  "unavailable",
+] as const;
 export type MigrationFailureReason = (typeof MIGRATION_FAILURE_REASONS)[number];
 export type MigrationDecision = "adopt-extension" | "keep-desktop" | "cancel";
 
@@ -83,7 +89,13 @@ export type StayKeyState = {
   recoveryQuestion?: string;
   pinCooldownUntil?: number;
   recoveryCooldownUntil?: number;
-  sync: { status: SyncStatus; readOnly?: boolean; cachedAt?: number; conflict?: SyncConflict };
+  sync: {
+    status: SyncStatus;
+    readOnly?: boolean;
+    cachedAt?: number;
+    conflict?: SyncConflict;
+    incompatible?: boolean;
+  };
   pairing?: PairingState;
   migration?: MigrationState;
   appInfo: StayKeyAppInfo;
@@ -141,6 +153,7 @@ export type StayKeyClient = {
   saveEntries(entries: VaultEntry[], sessionId: string): Promise<boolean>;
   updateSettings(partial: Partial<VaultSettings>): Promise<boolean>;
   resetPin(pin: string): Promise<boolean>;
+  resetVault?(sessionId: string): Promise<boolean>;
   updateRecoveryCredentials(question: string, answer: string): Promise<boolean>;
   createPairingCode?(): Promise<CreatePairingCodeResult>;
   renamePairedClient?(clientId: string, clientName: string, sessionId: string): Promise<void>;

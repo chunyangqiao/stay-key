@@ -114,6 +114,9 @@ export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient
     async resetPin(pin) {
       return (await send<boolean>({ type: "reset-pin", pin })) === true;
     },
+    async resetVault(sessionId) {
+      return (await send<boolean>({ type: "reset-vault", sessionId })) === true;
+    },
     async updateRecoveryCredentials(question, answer) {
       return (await send<boolean>({ type: "update-recovery", question, answer })) === true;
     },

@@ -5,6 +5,7 @@ import {
   writePersistedVault,
 } from "../vault/vault-storage";
 import {
+  declineDesktopMigration,
   readMigrationRecord,
   removeMigrationRecord,
   withDesktopMigration,
@@ -61,22 +62,31 @@ async function applyEnvelope(
   return true;
 }
 
+async function clearSyncedVault(mode: "revoked" | "reset"): Promise<void> {
+  await withDesktopMigration(async () => {
+    const record = await readMigrationRecord();
+    const current = await readPersistedVault();
+    const completed = record?.status === "completed";
+    await chromeVaultSession.lock(completed ? clearPersistedVault : undefined);
+    await chromeVaultSession.hydrate();
+    await removeDesktopSyncCache();
+    if (completed || mode === "revoked") {
+      await removeMigrationRecord();
+    } else if (record !== undefined || current !== undefined) {
+      await declineDesktopMigration();
+    }
+  });
+}
+
 export function createChromeDesktopConnection(serviceUrl?: string) {
   return createDesktopConnection({
     readCredential: readDesktopCredential,
     writeCredential: writeDesktopCredential,
-    clearRevokedPairing: () =>
-      withDesktopMigration(async () => {
-        const record = await readMigrationRecord();
-        await chromeVaultSession.lock(
-          record?.status === "completed" ? clearPersistedVault : undefined,
-        );
-        await chromeVaultSession.hydrate();
-        await removeDesktopSyncCache();
-        await removeMigrationRecord();
-        // Keep the credential until cleanup completes so a retry can confirm revocation again.
-        await removeDesktopCredential();
-      }),
+    clearRevokedPairing: async () => {
+      await clearSyncedVault("revoked");
+      // Keep the credential until cleanup completes so a retry can confirm revocation again.
+      await removeDesktopCredential();
+    },
     readCache: readDesktopSyncCache,
     writeCache: writeDesktopSyncCache,
     removeCache: removeDesktopSyncCache,
@@ -86,6 +96,7 @@ export function createChromeDesktopConnection(serviceUrl?: string) {
         await chromeVaultSession.lock();
       }
     },
+    onVaultReset: () => clearSyncedVault("reset"),
     ...(serviceUrl === undefined ? {} : { serviceUrl }),
   });
 }

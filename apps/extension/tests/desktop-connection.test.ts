@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createDesktopConnection } from "../src/shared/sync/desktop-connection";
 import { encryptedEnvelope, startTestService, stopTestServices } from "./desktop-service-harness";
 
+import type { DesktopSocket } from "../src/shared/sync/desktop-connection";
 import type { DesktopCredential } from "../src/shared/sync/desktop-credential";
 import type { DesktopSyncCache } from "../src/shared/sync/desktop-sync-cache";
 import type { SyncEnvelope } from "@stay-key/protocol";
@@ -410,6 +411,133 @@ it("rejects a 409 whose body is not a sync conflict instead of guessing revision
     reason: "unavailable",
   });
   expect(connection.getState().conflict).toBeUndefined();
+});
+
+it("clears a reset vault over HTTP even when no sync cache was persisted", async () => {
+  const service = await startTestService(undefined, await encryptedEnvelope("123456", [], 1));
+  service.resetVault();
+  const credentials = memoryCredentialStore(grantedCredential);
+  const reset = vi.fn(async () => undefined);
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    serviceUrl: service.url,
+    reconnectDelayMs: () => 60_000,
+    onVaultReset: reset,
+    createSocket: () => {
+      const socket: DesktopSocket = {
+        close() {},
+        onopen: null,
+        onmessage: null,
+        onclose: null,
+        onerror: null,
+      };
+      queueMicrotask(() => {
+        socket.onopen?.(new Event("open"));
+        socket.onclose?.(new Event("close") as CloseEvent);
+      });
+      return socket;
+    },
+  });
+  connections.push(connection);
+
+  await connection.init();
+
+  await vi.waitFor(() => expect(reset).toHaveBeenCalled());
+  expect(connection.getState().status).toBe("disconnected");
+});
+
+it("does not install a conflict body that arrives after a vault reset", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore();
+  const cache = memoryCacheStore();
+  let releaseBody = () => {};
+  const blockedBody = new Promise<void>((resolve) => {
+    releaseBody = resolve;
+  });
+  let bodyRead = () => {};
+  const reading = new Promise<void>((resolve) => {
+    bodyRead = resolve;
+  });
+  const reset = vi.fn(async () => undefined);
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+    onVaultReset: reset,
+    fetch: async (input, init) => {
+      const response = await fetch(input, init);
+      if (init?.method === "PUT" && response.status === 409) {
+        const body = await response.text();
+        const delayed = new Response(body, { status: 409, headers: response.headers });
+        delayed.json = async () => {
+          bodyRead();
+          await blockedBody;
+          return JSON.parse(body);
+        };
+        return delayed;
+      }
+      return response;
+    },
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await connection.pair("ABCD2345");
+  await vi.waitFor(() => expect(cache.stored()?.envelope).toEqual(first));
+  service.setEnvelope({ ...first, syncRevision: 2 }, { broadcast: false });
+
+  const submitting = connection.submit(first.vault);
+  await reading;
+  service.resetVault();
+  await vi.waitFor(() => expect(reset).toHaveBeenCalled());
+  releaseBody();
+
+  await expect(submitting).resolves.toEqual({ ok: false, reason: "unavailable" });
+  expect(connection.getState().conflict).toBeUndefined();
+});
+
+it("ignores a delayed protocol error from the previous pairing", async () => {
+  const service = await startTestService();
+  const credentials = memoryCredentialStore();
+  let releaseResponse = () => {};
+  const blockedResponse = new Promise<void>((resolve) => {
+    releaseResponse = resolve;
+  });
+  let responseReady = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    responseReady = resolve;
+  });
+  let delayProtocolError = false;
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    serviceUrl: service.url,
+    fetch: async (input, init) => {
+      if (delayProtocolError && init?.method === undefined) {
+        delayProtocolError = false;
+        const response = new Response(null, { status: 426 });
+        responseReady();
+        await blockedResponse;
+        return response;
+      }
+      return fetch(input, init);
+    },
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await connection.pair("ABCD2345");
+  await vi.waitFor(() => expect(connection.getState().status).toBe("connected"));
+
+  delayProtocolError = true;
+  const refreshing = connection.ensureConnected();
+  await waiting;
+  await expect(connection.pair("ABCD2345")).resolves.toEqual({ ok: true });
+  releaseResponse();
+  await refreshing;
+
+  expect(connection.getState().incompatible).toBeUndefined();
+  await vi.waitFor(() => expect(connection.getState().status).toBe("connected"));
 });
 
 it("clears a stale conflict when re-pairing to another Desktop", async () => {

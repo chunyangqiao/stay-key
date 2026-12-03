@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { createVaultService, encryptVaultPayload, resetPinVault } from "@stay-key/core";
-import { SYNC_SERVICE_PATHS, parseSyncEnvelope } from "@stay-key/protocol";
+import {
+  SYNC_PROTOCOL_VERSION,
+  SYNC_PROTOCOL_VERSION_HEADER,
+  SYNC_SERVICE_PATHS,
+  SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM,
+  parseSyncEnvelope,
+} from "@stay-key/protocol";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
@@ -128,6 +134,7 @@ function serviceUrl(authority: Authority, pathname: string): string {
 function authorizedFetch(authority: Authority, pathname: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${authority.token}`);
+  headers.set(SYNC_PROTOCOL_VERSION_HEADER, String(SYNC_PROTOCOL_VERSION));
   return fetch(serviceUrl(authority, pathname), { ...init, headers });
 }
 
@@ -142,7 +149,7 @@ async function currentEnvelope(authority: Authority): Promise<SyncEnvelope> {
 
 function openEvents(authority: Authority): WebSocket {
   return new WebSocket(
-    `ws://127.0.0.1:${String(authority.service.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(authority.token)}`,
+    `ws://127.0.0.1:${String(authority.service.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(authority.token)}&${SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM}=${String(SYNC_PROTOCOL_VERSION)}`,
   );
 }
 
@@ -166,6 +173,49 @@ async function unlockedHost(authority: Authority): Promise<string> {
   return sessionId;
 }
 
+it("Desktop 整库重置广播 vault-reset，重连仍报告重置修订", async () => {
+  authority = await startAuthority();
+  const sessionId = await unlockedHost(authority);
+  await authority.host.handle({ type: "save-entries", entries: [ENTRY], sessionId });
+
+  const socket = openEvents(authority);
+  const ready = nextEvent(socket);
+  await once(socket, "open");
+  await ready;
+
+  const resetEvent = nextEvent(socket);
+  const reset = await authority.host.handle({ type: "reset-vault", sessionId });
+  expect(reset).toMatchObject({
+    ok: true,
+    result: true,
+    state: { hasVault: false, unlocked: false, entries: [] },
+  });
+  expect(await resetEvent).toEqual({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    type: "vault-reset",
+    syncRevision: 3,
+    authRevision: 2,
+  });
+  expect((await authorizedFetch(authority, SYNC_SERVICE_PATHS.envelope)).status).toBe(204);
+  socket.close();
+  await once(socket, "close");
+
+  const reconnected = openEvents(authority);
+  const resetReady = nextEvent(reconnected);
+  await once(reconnected, "open");
+  expect(await resetReady).toEqual({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    type: "vault-reset",
+    syncRevision: 3,
+    authRevision: 2,
+  });
+  reconnected.close();
+
+  const created = await authority.host.handle({ type: "create-vault", input: onboarding });
+  expect(created).toMatchObject({ ok: true, state: { hasVault: true, unlocked: true } });
+  expect(await currentEnvelope(authority)).toMatchObject({ syncRevision: 4, authRevision: 2 });
+});
+
 it("Desktop 本地保存条目后提升同步修订并广播给已配对客户端", async () => {
   authority = await startAuthority();
   const sessionId = await unlockedHost(authority);
@@ -173,7 +223,12 @@ it("Desktop 本地保存条目后提升同步修订并广播给已配对客户�
   const socket = openEvents(authority);
   const ready = nextEvent(socket);
   await once(socket, "open");
-  expect(await ready).toEqual({ type: "ready", syncRevision: 1, authRevision: 1 });
+  expect(await ready).toEqual({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    type: "ready",
+    syncRevision: 1,
+    authRevision: 1,
+  });
 
   const updated = nextEvent(socket);
   const saved = await authority.host.handle({
@@ -182,7 +237,12 @@ it("Desktop 本地保存条目后提升同步修订并广播给已配对客户�
     sessionId,
   });
   expect(saved.ok).toBe(true);
-  expect(await updated).toEqual({ type: "envelope-updated", syncRevision: 2, authRevision: 1 });
+  expect(await updated).toEqual({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    type: "envelope-updated",
+    syncRevision: 2,
+    authRevision: 1,
+  });
 
   const envelope = await currentEnvelope(authority);
   expect(envelope.syncRevision).toBe(2);
@@ -365,7 +425,12 @@ it("Desktop 重设 PIN 提升认证修订并广播，自身会话保持解锁", 
   const updated = nextEvent(socket);
   const reset = await authority.host.handle({ type: "reset-pin", pin: "654321" });
   expect(reset.ok).toBe(true);
-  expect(await updated).toEqual({ type: "envelope-updated", syncRevision: 2, authRevision: 2 });
+  expect(await updated).toEqual({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    type: "envelope-updated",
+    syncRevision: 2,
+    authRevision: 2,
+  });
 
   const state = await hostSnapshot(authority.host);
   expect(state.unlocked).toBe(true);
@@ -454,7 +519,12 @@ it("重连后的事件流报告最新修订", async () => {
   const reconnected = openEvents(authority);
   const ready = nextEvent(reconnected);
   await once(reconnected, "open");
-  expect(await ready).toEqual({ type: "ready", syncRevision: 2, authRevision: 1 });
+  expect(await ready).toEqual({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    type: "ready",
+    syncRevision: 2,
+    authRevision: 1,
+  });
   reconnected.close();
 });
 
@@ -472,7 +542,7 @@ it("Desktop 写入后所有已配对客户端都收到更新通知", async () =>
 
   const firstSocket = openEvents(authority);
   const secondSocket = new WebSocket(
-    `ws://127.0.0.1:${String(authority.service.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(second.client.token)}`,
+    `ws://127.0.0.1:${String(authority.service.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(second.client.token)}&${SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM}=${String(SYNC_PROTOCOL_VERSION)}`,
   );
   await Promise.all([once(firstSocket, "open"), once(secondSocket, "open")]);
   await Promise.all([nextEvent(firstSocket), nextEvent(secondSocket)]);
@@ -480,8 +550,14 @@ it("Desktop 写入后所有已配对客户端都收到更新通知", async () =>
   const firstUpdate = nextEvent(firstSocket);
   const secondUpdate = nextEvent(secondSocket);
   await authority.host.handle({ type: "save-entries", entries: [ENTRY], sessionId });
-  expect(await firstUpdate).toEqual({ type: "envelope-updated", syncRevision: 2, authRevision: 1 });
+  expect(await firstUpdate).toEqual({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    type: "envelope-updated",
+    syncRevision: 2,
+    authRevision: 1,
+  });
   expect(await secondUpdate).toEqual({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
     type: "envelope-updated",
     syncRevision: 2,
     authRevision: 1,

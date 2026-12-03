@@ -297,6 +297,7 @@ it("reports rejected and busy submissions without changing the original vault", 
   for (const [status, expected] of [
     [400, { status: "failed", reason: "invalid" }],
     [409, { status: "failed", reason: "busy" }],
+    [426, { status: "failed", reason: "incompatible" }],
   ] as const) {
     const service = await startMigrationService();
     service.setSubmitReply(() => ({ status, body: { code: "migration-unavailable" } }));

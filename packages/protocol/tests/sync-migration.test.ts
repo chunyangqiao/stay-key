@@ -77,12 +77,14 @@ describe("sync migration protocol", () => {
   });
 
   it("reports incompatible protocol and vault versions separately", () => {
-    expect(parseSyncMigrationRequest({ protocolVersion: 2, vault })).toEqual({
+    expect(
+      parseSyncMigrationRequest({ protocolVersion: SYNC_PROTOCOL_VERSION + 1, vault }),
+    ).toEqual({
       ok: false,
       error: {
         code: "protocol-incompatible",
-        supportedProtocolVersion: 1,
-        receivedProtocolVersion: 2,
+        supportedProtocolVersion: SYNC_PROTOCOL_VERSION,
+        receivedProtocolVersion: SYNC_PROTOCOL_VERSION + 1,
       },
     });
     expect(

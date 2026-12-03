@@ -16,7 +16,7 @@ import type {
 } from "./sync-error";
 import type { PersistedVault } from "@stay-key/core";
 
-export const SYNC_PROTOCOL_VERSION = 1;
+export const SYNC_PROTOCOL_VERSION = 2;
 
 const syncVaultSchema = persistedVaultSchema
   .extend({

@@ -1,5 +1,7 @@
 import {
   SYNC_PROTOCOL_VERSION,
+  SYNC_PROTOCOL_VERSION_HEADER,
+  SYNC_VAULT_RESET_HEADER,
   normalizePairingCode,
   parsePairingError,
   parseSyncEnvelope,
@@ -35,6 +37,7 @@ export type DesktopConnectionState = {
   authRevision?: number;
   cachedAt?: number;
   conflict?: SyncConflict;
+  incompatible?: boolean;
 };
 
 export type DesktopConnectionPorts = {
@@ -46,6 +49,7 @@ export type DesktopConnectionPorts = {
   removeCache?(): Promise<void>;
   onEnvelope?(envelope: SyncEnvelope, info: { authChanged: boolean }): Promise<boolean | void>;
   onRemoteAuthChange?(): Promise<void>;
+  onVaultReset?(): Promise<void>;
   serviceUrl?: string;
   fetch?: typeof fetch;
   createSocket?: (url: string) => DesktopSocket;
@@ -94,7 +98,9 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
   let cached: DesktopSyncCache | undefined;
   let applied: SyncEnvelope | undefined;
   let conflict: SyncConflict | undefined;
+  let incompatible = false;
   let pendingAuthSubmit: number | undefined;
+  let generation = 0;
   let queue = Promise.resolve();
 
   function enqueue<T>(action: () => Promise<T>): Promise<T> {
@@ -120,6 +126,30 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
     notify();
   }
 
+  function markIncompatible(): void {
+    if (incompatible) {
+      return;
+    }
+    incompatible = true;
+    if (reconnectTimer !== undefined) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+    }
+    disconnectSocket();
+    status = "disconnected";
+    notify();
+  }
+
+  function isCurrentRequest(active: DesktopCredential, requestGeneration: number): boolean {
+    return (
+      !stopped &&
+      !incompatible &&
+      !revocationPending() &&
+      credential === active &&
+      generation === requestGeneration
+    );
+  }
+
   function state(): DesktopConnectionState {
     return {
       status,
@@ -128,6 +158,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       ...(authRevision === undefined ? {} : { authRevision }),
       ...(cached === undefined ? {} : { cachedAt: cached.cachedAt }),
       ...(conflict === undefined ? {} : { conflict }),
+      ...(incompatible ? { incompatible: true } : {}),
     };
   }
 
@@ -168,7 +199,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
   }
 
   function scheduleReconnect(): void {
-    if (stopped || credential === undefined || reconnectTimer !== undefined) {
+    if (stopped || incompatible || credential === undefined || reconnectTimer !== undefined) {
       return;
     }
     reconnectAttempts += 1;
@@ -185,6 +216,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
   }
 
   async function clearRevokedPairing(): Promise<void> {
+    generation += 1;
     await ports.clearRevokedPairing();
     credential = undefined;
     revocation = "cleared";
@@ -199,6 +231,34 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       reconnectTimer = undefined;
     }
     setStatus("unpaired");
+  }
+
+  function knownSyncRevision(): number {
+    return Math.max(applied?.syncRevision ?? 0, cached?.envelope.syncRevision ?? 0);
+  }
+
+  function resetVault(
+    active: DesktopCredential,
+    options: { resetRevision?: number; requestBaseRevision?: number } = {},
+  ): Promise<void> {
+    return enqueue(async () => {
+      if (stopped || incompatible || revocationPending() || credential !== active) {
+        return;
+      }
+      const knownRevision = knownSyncRevision();
+      if (
+        (options.resetRevision !== undefined && options.resetRevision <= knownRevision) ||
+        (options.requestBaseRevision !== undefined && knownRevision > options.requestBaseRevision)
+      ) {
+        return;
+      }
+      generation += 1;
+      cached = undefined;
+      applied = undefined;
+      conflict = undefined;
+      await ports.onVaultReset?.();
+      notify();
+    });
   }
 
   function finishRevocation(active: DesktopCredential): Promise<void> {
@@ -236,7 +296,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
   }
 
   function connect(): void {
-    if (stopped || credential === undefined || socket !== undefined) {
+    if (stopped || incompatible || credential === undefined || socket !== undefined) {
       return;
     }
     if (revocationPending()) {
@@ -270,15 +330,32 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       } catch {
         return;
       }
+      if (typeof payload === "object" && payload !== null && "type" in payload) {
+        const protocolVersion = "protocolVersion" in payload ? payload.protocolVersion : undefined;
+        if (protocolVersion !== SYNC_PROTOCOL_VERSION) {
+          markIncompatible();
+          return;
+        }
+      }
       const parsed = parseSyncEvent(payload);
       if (parsed === undefined) {
         return;
       }
       const wasConnected = status === "connected";
       const active = credential;
-      const newAuthRevision = parsed.authRevision > (authRevision ?? 0);
+      if (active === undefined) {
+        return;
+      }
+      const newAuthRevision =
+        parsed.type !== "vault-reset" && parsed.authRevision > (authRevision ?? 0);
       syncRevision = Math.max(syncRevision ?? 0, parsed.syncRevision);
       authRevision = Math.max(authRevision ?? 0, parsed.authRevision);
+      if (parsed.type === "vault-reset") {
+        void resetVault(active, { resetRevision: parsed.syncRevision }).catch((error: unknown) => {
+          console.error("Could not clear the reset Desktop vault cache.", error);
+        });
+        return;
+      }
       if (newAuthRevision) {
         void enqueue(async () => {
           if (!stopped && !revocationPending() && credential === active) {
@@ -352,13 +429,18 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
 
   async function fetchEnvelope(): Promise<void> {
     const active = credential;
-    if (stopped || revocationPending() || active === undefined) {
+    if (stopped || incompatible || revocationPending() || active === undefined) {
       return;
     }
+    const requestGeneration = generation;
+    const requestBaseRevision = knownSyncRevision();
     let response: Response;
     try {
       response = await request(envelopeUrl(serviceUrl), {
-        headers: { authorization: `Bearer ${active.token}` },
+        headers: {
+          authorization: `Bearer ${active.token}`,
+          [SYNC_PROTOCOL_VERSION_HEADER]: String(SYNC_PROTOCOL_VERSION),
+        },
       });
     } catch {
       return;
@@ -367,19 +449,44 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       await checkRevocation(response, active);
       return;
     }
+    if (response.status === 204) {
+      const reset = response.headers.get(SYNC_VAULT_RESET_HEADER) === "true";
+      if (
+        isCurrentRequest(active, requestGeneration) &&
+        (reset || cached !== undefined || applied !== undefined)
+      ) {
+        await resetVault(active, { requestBaseRevision });
+      }
+      return;
+    }
+    if (response.status === 426) {
+      if (isCurrentRequest(active, requestGeneration)) {
+        markIncompatible();
+      }
+      return;
+    }
     if (response.status !== 200) {
       return;
     }
     const parsed = parseSyncEnvelope(await readJson(response));
     if (!parsed.ok) {
+      if (
+        isCurrentRequest(active, requestGeneration) &&
+        (parsed.error.code === "protocol-incompatible" ||
+          parsed.error.code === "vault-version-incompatible")
+      ) {
+        markIncompatible();
+      }
       return;
     }
     const { envelope } = parsed;
     await enqueue(async () => {
       if (
         stopped ||
+        incompatible ||
         revocationPending() ||
         credential !== active ||
+        requestGeneration !== generation ||
         (cached !== undefined && envelope.syncRevision < cached.envelope.syncRevision) ||
         (applied !== undefined && envelope.syncRevision <= applied.syncRevision) ||
         envelope.authRevision === pendingAuthSubmit
@@ -454,7 +561,9 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       } catch {
         return { ok: false, error: "service-unavailable" };
       }
+      generation += 1;
       credential = granted.data;
+      incompatible = false;
       revocation = undefined;
       syncRevision = undefined;
       authRevision = undefined;
@@ -473,7 +582,13 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
 
   async function submit(vault: PersistedVault, options: SubmitOptions): Promise<SubmitResult> {
     const active = credential;
-    if (stopped || revocationPending() || active === undefined || pendingAuthSubmit !== undefined) {
+    if (
+      stopped ||
+      incompatible ||
+      revocationPending() ||
+      active === undefined ||
+      pendingAuthSubmit !== undefined
+    ) {
       return { ok: false, reason: "unavailable" };
     }
     const currentSyncRevision = applied?.syncRevision ?? 0;
@@ -509,12 +624,14 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
     active: DesktopCredential,
     body: SyncEnvelope,
   ): Promise<SubmitResult> {
+    const requestGeneration = generation;
     let response: Response;
     try {
       response = await request(envelopeUrl(serviceUrl), {
         method: "PUT",
         headers: {
           authorization: `Bearer ${active.token}`,
+          [SYNC_PROTOCOL_VERSION_HEADER]: String(SYNC_PROTOCOL_VERSION),
           "content-type": "application/json",
         },
         body: JSON.stringify(body),
@@ -526,12 +643,17 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       await checkRevocation(response, active);
       return { ok: false, reason: "unavailable" };
     }
-    if (credential !== active || revocationPending()) {
+    if (requestGeneration !== generation || credential !== active || revocationPending()) {
       return { ok: false, reason: "unavailable" };
     }
     if (response.status === 409) {
       const error = parseSyncError(await readJson(response));
-      if (error?.code !== "sync-conflict" || credential !== active || revocationPending()) {
+      if (
+        error?.code !== "sync-conflict" ||
+        requestGeneration !== generation ||
+        credential !== active ||
+        revocationPending()
+      ) {
         return { ok: false, reason: "unavailable" };
       }
       conflict = {
@@ -542,6 +664,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       return { ok: false, reason: "conflict" };
     }
     if (response.status === 426) {
+      markIncompatible();
       return { ok: false, reason: "incompatible" };
     }
     if (response.status !== 200) {
@@ -552,7 +675,12 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
       return { ok: false, reason: "unavailable" };
     }
     const accepted = await enqueue(async () => {
-      if (stopped || revocationPending() || credential !== active) {
+      if (
+        stopped ||
+        requestGeneration !== generation ||
+        revocationPending() ||
+        credential !== active
+      ) {
         return false;
       }
       if (applied === undefined || parsed.envelope.syncRevision > applied.syncRevision) {
@@ -586,7 +714,7 @@ export function createDesktopConnection(ports: DesktopConnectionPorts): DesktopC
     },
     async ensureConnected() {
       await init();
-      if (stopped || credential === undefined) {
+      if (stopped || incompatible || credential === undefined) {
         return;
       }
       if (reconnectTimer !== undefined) {

@@ -5,7 +5,9 @@ import path from "node:path";
 
 import {
   SYNC_PROTOCOL_VERSION,
+  SYNC_PROTOCOL_VERSION_HEADER,
   SYNC_SERVICE_PATHS,
+  SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM,
   parseSyncEnvelope,
   syncPairingResultSchema,
 } from "@stay-key/protocol";
@@ -131,6 +133,7 @@ function serviceUrl(service: SyncService, pathname: string): string {
 function authorizedFetch(service: SyncService, pathname: string, init: RequestInit = {}) {
   const headers = new Headers(init.headers);
   headers.set("authorization", `Bearer ${token}`);
+  headers.set(SYNC_PROTOCOL_VERSION_HEADER, String(SYNC_PROTOCOL_VERSION));
   return fetch(serviceUrl(service, pathname), { ...init, headers });
 }
 
@@ -145,7 +148,11 @@ function putEnvelope(service: SyncService, body: unknown): Promise<Response> {
 function putEnvelopeAs(service: SyncService, bearer: string, body: unknown): Promise<Response> {
   return fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope), {
     method: "PUT",
-    headers: { "content-type": "application/json", authorization: `Bearer ${bearer}` },
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${bearer}`,
+      [SYNC_PROTOCOL_VERSION_HEADER]: String(SYNC_PROTOCOL_VERSION),
+    },
     body: JSON.stringify(body),
   });
 }
@@ -188,7 +195,7 @@ it("只撤销指定客户端，关闭其事件流并拒绝之后的连接", asyn
   }
   const open = (bearer: string) =>
     new WebSocket(
-      `ws://127.0.0.1:${String(service?.port)}${SYNC_SERVICE_PATHS.events}?token=${bearer}`,
+      `ws://127.0.0.1:${String(service?.port)}${SYNC_SERVICE_PATHS.events}?token=${bearer}&${SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM}=${String(SYNC_PROTOCOL_VERSION)}`,
     );
   const first = open(token);
   const second = open(secondToken);
@@ -288,12 +295,15 @@ it("只接受加密信封，明文秘密、未知字段和不兼容协议都被�
   const readBack = await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope);
   expect(await readBack.json()).toEqual(committed);
 
-  const wrongProtocol = await putEnvelope(service, { ...committed, protocolVersion: 2 });
+  const wrongProtocol = await putEnvelope(service, {
+    ...committed,
+    protocolVersion: SYNC_PROTOCOL_VERSION + 1,
+  });
   expect(wrongProtocol.status).toBe(426);
   expect(await wrongProtocol.json()).toEqual({
     code: "protocol-incompatible",
-    supportedProtocolVersion: 1,
-    receivedProtocolVersion: 2,
+    supportedProtocolVersion: SYNC_PROTOCOL_VERSION,
+    receivedProtocolVersion: SYNC_PROTOCOL_VERSION + 1,
   });
 
   const wrongVaultVersion = await putEnvelope(service, {
@@ -405,18 +415,28 @@ it("写入失败时上一份信封仍完整可读，且不留下临时文件", a
 it("WebSocket 事件流报告当前修订，并在提交后通知更新", async () => {
   service = await start();
   const socket = new WebSocket(
-    `ws://127.0.0.1:${String(service.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(token)}`,
+    `ws://127.0.0.1:${String(service.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(token)}&${SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM}=${String(SYNC_PROTOCOL_VERSION)}`,
   );
   const ready = nextEvent(socket);
   await once(socket, "open");
 
-  expect(await ready).toEqual({ type: "ready", syncRevision: 0, authRevision: 0 });
+  expect(await ready).toEqual({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    type: "ready",
+    syncRevision: 0,
+    authRevision: 0,
+  });
 
   const updated = nextEvent(socket);
   const written = await putEnvelope(service, { ...baseEnvelope(), authRevision: 1 });
   expect(written.status).toBe(200);
 
-  expect(await updated).toEqual({ type: "envelope-updated", syncRevision: 1, authRevision: 1 });
+  expect(await updated).toEqual({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    type: "envelope-updated",
+    syncRevision: 1,
+    authRevision: 1,
+  });
   socket.close();
 });
 
@@ -473,9 +493,28 @@ it("未配对、未知令牌和缺失令牌都无法读写同步资源", async (
   }
 
   const unauthenticatedSocket = new WebSocket(
-    `ws://127.0.0.1:${String(service.port)}${SYNC_SERVICE_PATHS.events}`,
+    `ws://127.0.0.1:${String(service.port)}${SYNC_SERVICE_PATHS.events}?${SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM}=${String(SYNC_PROTOCOL_VERSION)}`,
   );
   await expect(once(unauthenticatedSocket, "error")).resolves.toBeDefined();
+});
+
+it("拒绝未声明当前协议版本的 HTTP 与 WebSocket 客户端", async () => {
+  service = await start();
+
+  const response = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope), {
+    headers: { authorization: `Bearer ${token}` },
+  });
+  expect(response.status).toBe(426);
+  expect(await response.json()).toEqual({
+    code: "protocol-incompatible",
+    supportedProtocolVersion: SYNC_PROTOCOL_VERSION,
+    receivedProtocolVersion: 0,
+  });
+
+  const socket = new WebSocket(
+    `ws://127.0.0.1:${String(service.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(token)}`,
+  );
+  await expect(once(socket, "error")).resolves.toBeDefined();
 });
 
 it("单次配对码通过 HTTP 换取独立令牌，重复使用被拒绝", async () => {
@@ -496,7 +535,10 @@ it("单次配对码通过 HTTP 换取独立令牌，重复使用被拒绝", asyn
   expect(client.token).not.toBe(token);
 
   const read = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope), {
-    headers: { authorization: `Bearer ${client.token}` },
+    headers: {
+      authorization: `Bearer ${client.token}`,
+      [SYNC_PROTOCOL_VERSION_HEADER]: String(SYNC_PROTOCOL_VERSION),
+    },
   });
   expect(read.status).toBe(204);
 

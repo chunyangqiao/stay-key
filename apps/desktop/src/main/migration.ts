@@ -43,6 +43,7 @@ export type MigrationManager = {
     isAuthorized: () => boolean,
   ): Promise<MigrationStageResult>;
   cancelForClient(clientId: string): boolean;
+  cancelPending(): boolean;
   resolve(decision: MigrationDecision): Promise<MigrationResolveResult>;
   status(migrationId: string): SyncMigrationStatus | undefined;
   snapshot(): MigrationSnapshot | undefined;
@@ -69,6 +70,7 @@ export function createMigrationManager(options: MigrationManagerOptions): Migrat
   const listeners = new Set<(event: MigrationEvent) => void>();
   const results = new Map<string, SyncMigrationStatus>();
   let pending: PendingMigration | undefined;
+  let generation = 0;
 
   function notify(event: MigrationEvent): void {
     for (const listener of listeners) {
@@ -97,11 +99,7 @@ export function createMigrationManager(options: MigrationManagerOptions): Migrat
     };
   }
 
-  function cancelForClient(clientId: string): boolean {
-    if (pending?.clientId !== clientId) {
-      return false;
-    }
-    const staged = pending;
+  function cancelStaged(staged: PendingMigration): boolean {
     pending = undefined;
     const status: SyncMigrationStatus = { status: "cancelled" };
     remember(staged.migrationId, status);
@@ -109,9 +107,22 @@ export function createMigrationManager(options: MigrationManagerOptions): Migrat
     return true;
   }
 
+  function cancelForClient(clientId: string): boolean {
+    return pending?.clientId === clientId ? cancelStaged(pending) : false;
+  }
+
+  function cancelPending(): boolean {
+    generation += 1;
+    return pending === undefined ? false : cancelStaged(pending);
+  }
+
   return {
     stage(input, isAuthorized) {
+      const requestGeneration = generation;
       return serialize(async () => {
+        if (requestGeneration !== generation) {
+          return { ok: false, error: { code: "migration-busy" } };
+        }
         if (!isAuthorized()) {
           return { ok: false, error: { code: "not-paired" } };
         }
@@ -156,7 +167,8 @@ export function createMigrationManager(options: MigrationManagerOptions): Migrat
           return { ok: true, status };
         }
 
-        const current = await storage.read();
+        const state = await storage.readState();
+        const current = state.reset ? undefined : await storage.read();
         if (decision === "keep-desktop") {
           if (current === undefined) {
             return { ok: false, error: { code: "migration-decision-invalid" } };
@@ -178,8 +190,8 @@ export function createMigrationManager(options: MigrationManagerOptions): Migrat
         }
         const envelope: SyncEnvelope = {
           protocolVersion: SYNC_PROTOCOL_VERSION,
-          syncRevision: (current?.syncRevision ?? 0) + 1,
-          authRevision: (current?.authRevision ?? 0) + 1,
+          syncRevision: state.syncRevision + 1,
+          authRevision: state.authRevision + 1,
           vault: staged.vault,
         };
         await storage.write(envelope);
@@ -197,6 +209,7 @@ export function createMigrationManager(options: MigrationManagerOptions): Migrat
     },
 
     cancelForClient,
+    cancelPending,
 
     status(migrationId) {
       if (pending?.migrationId === migrationId) {

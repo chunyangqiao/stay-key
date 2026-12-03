@@ -89,6 +89,12 @@ export function SettingsHubScreen() {
             label="安全提示问题"
             onClick={() => void navigate(panelPaths.settingsRecovery)}
           />
+          {client.resetVault ? (
+            <SettingsNavRow
+              label="重置保险库"
+              onClick={() => void navigate(panelPaths.settingsReset)}
+            />
+          ) : null}
           {pairing ? (
             <SettingsNavRow
               label="已连接的设备"

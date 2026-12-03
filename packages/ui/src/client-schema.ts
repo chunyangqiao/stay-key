@@ -93,6 +93,7 @@ export const stayKeyStateSchema = z.object({
     readOnly: z.boolean().optional(),
     cachedAt: z.number().optional(),
     conflict: syncConflictSchema.optional(),
+    incompatible: z.boolean().optional(),
   }),
   pairing: pairingStateSchema.optional(),
   migration: migrationStateSchema.optional(),
