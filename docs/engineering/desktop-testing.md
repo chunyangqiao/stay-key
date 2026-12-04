@@ -25,7 +25,7 @@ Run the cheapest check that covers the change, then widen:
 Read the version from the packaged `app.asar` in memory:
 
 ```sh
-pnpm read:desktop-version "apps/desktop/out/Stay Key-darwin-arm64/Stay Key.app"
+pnpm read:desktop-version "apps/desktop/out/Stay Key (Unsigned)-darwin-arm64/Stay Key (Unsigned).app"
 ```
 
 The helper accepts either an `.asar` archive or a packaged app directory. It never extracts files into the working tree, so it cannot overwrite repository manifests.

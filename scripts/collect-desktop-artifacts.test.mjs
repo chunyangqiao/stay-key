@@ -25,6 +25,7 @@ test("collects macOS DMG and ZIP under deterministic release names", async () =>
       rootDir,
       platform: "darwin",
       version: "1.2.3",
+      releaseBuild: true,
     });
     assert.deepEqual(
       artifacts.map((artifact) => path.basename(artifact)),
@@ -51,6 +52,7 @@ test("collects the Windows Squirrel installer, package, and RELEASES file", asyn
       rootDir,
       platform: "win32",
       version: "1.2.3",
+      releaseBuild: true,
     });
     assert.deepEqual(
       artifacts.map((artifact) => path.basename(artifact)),
@@ -70,7 +72,12 @@ test("fails instead of publishing a partial Desktop artifact set", async () => {
   try {
     await createForgeOutput(rootDir, ["dmg/arm64/Stay Key-1.2.3-arm64.dmg"]);
     await assert.rejects(
-      collectDesktopArtifacts({ rootDir, platform: "darwin", version: "1.2.3" }),
+      collectDesktopArtifacts({
+        rootDir,
+        platform: "darwin",
+        version: "1.2.3",
+        releaseBuild: true,
+      }),
       /ZIP/i,
     );
   } finally {
@@ -86,8 +93,72 @@ test("rejects Desktop artifacts from another product version", async () => {
       "zip/darwin/arm64/Stay Key-1.2.2.zip",
     ]);
     await assert.rejects(
-      collectDesktopArtifacts({ rootDir, platform: "darwin", version: "1.2.3" }),
+      collectDesktopArtifacts({
+        rootDir,
+        platform: "darwin",
+        version: "1.2.3",
+        releaseBuild: true,
+      }),
       /macOS DMG/,
+    );
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("refuses to collect artifacts without an explicit release build", async () => {
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), "stay-key-collect-"));
+  try {
+    await createForgeOutput(rootDir, [
+      "dmg/universal/Stay Key-1.2.3-universal.dmg",
+      "zip/darwin/universal/Stay Key-1.2.3.zip",
+    ]);
+    await assert.rejects(
+      collectDesktopArtifacts({ rootDir, platform: "darwin", version: "1.2.3" }),
+      /unsigned local Desktop artifacts/,
+    );
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("rejects explicitly unsigned local artifacts during release collection", async () => {
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), "stay-key-collect-"));
+  try {
+    await createForgeOutput(rootDir, [
+      "dmg/universal/Stay Key (Unsigned)-1.2.3-universal.dmg",
+      "zip/darwin/universal/Stay Key (Unsigned)-1.2.3.zip",
+    ]);
+    await assert.rejects(
+      collectDesktopArtifacts({
+        rootDir,
+        platform: "darwin",
+        version: "1.2.3",
+        releaseBuild: true,
+      }),
+      /unsigned local Desktop artifacts/i,
+    );
+  } finally {
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test("rejects unsigned Windows Squirrel package names during release collection", async () => {
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), "stay-key-collect-"));
+  try {
+    await createForgeOutput(rootDir, [
+      "squirrel.windows/x64/Stay Key-1.2.3 Setup.exe",
+      "squirrel.windows/x64/stay-key-unsigned-1.2.3-full.nupkg",
+      "squirrel.windows/x64/RELEASES",
+    ]);
+    await assert.rejects(
+      collectDesktopArtifacts({
+        rootDir,
+        platform: "win32",
+        version: "1.2.3",
+        releaseBuild: true,
+      }),
+      /unsigned local Desktop artifacts/i,
     );
   } finally {
     await rm(rootDir, { recursive: true, force: true });
