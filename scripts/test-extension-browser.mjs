@@ -67,15 +67,20 @@ function runBuild() {
 
 async function readSyncServiceAddress() {
   const source = await readFile(path.join(root, "packages/protocol/src/sync-transport.ts"), "utf8");
+  const envelopeSource = await readFile(
+    path.join(root, "packages/protocol/src/sync-envelope.ts"),
+    "utf8",
+  );
   const host = /SYNC_SERVICE_HOST\s*=\s*"([^"]+)"/.exec(source)?.[1];
   const port = /SYNC_SERVICE_PORT\s*=\s*(\d+)/.exec(source)?.[1];
-  if (host === undefined || port === undefined) {
-    throw new Error("Could not read the sync service address from the protocol package.");
+  const protocolVersion = /SYNC_PROTOCOL_VERSION\s*=\s*(\d+)/.exec(envelopeSource)?.[1];
+  if (host === undefined || port === undefined || protocolVersion === undefined) {
+    throw new Error("Could not read the sync service address and protocol version.");
   }
-  return { host, port: Number(port) };
+  return { host, port: Number(port), protocolVersion: Number(protocolVersion) };
 }
 
-async function startFakeDesktop({ host, port }) {
+async function startFakeDesktop({ host, port, protocolVersion }) {
   const pairings = [];
   const tokens = [];
   const server = createServer((request, response) => {
@@ -122,7 +127,9 @@ async function startFakeDesktop({ host, port }) {
       socket.close();
       return;
     }
-    socket.send(JSON.stringify({ type: "ready", syncRevision: 0, authRevision: 0 }));
+    socket.send(
+      JSON.stringify({ protocolVersion, type: "ready", syncRevision: 0, authRevision: 0 }),
+    );
   });
 
   server.listen(port, host);
