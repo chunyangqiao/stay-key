@@ -24,18 +24,24 @@ const unreplacedDefine = /\b[A-Z0-9_]+_VITE_(?:NAME|DEV_SERVER_URL)\b/;
 
 for (const name of ["main.cjs", "preload.cjs"]) {
   const bundle = await readFile(path.join(buildDir, name), "utf8").catch(() => {
-    console.error(`Missing apps/desktop/.vite/build/${name}; main and preload must emit distinct bundle names.`);
+    console.error(
+      `Missing apps/desktop/.vite/build/${name}; main and preload must emit distinct bundle names.`,
+    );
     process.exit(1);
   });
 
   const unreplaced = unreplacedDefine.exec(bundle);
   if (unreplaced) {
-    console.error(`${name} still references ${unreplaced[0]}; the renderer name in forge.config.ts does not match.`);
+    console.error(
+      `${name} still references ${unreplaced[0]}; the renderer name in forge.config.ts does not match.`,
+    );
     process.exit(1);
   }
 
   if (name === "main.cjs" && !bundle.includes("data:image/png;base64,")) {
-    console.error("The main bundle has no inlined tray icon; a packaged app would ship without it.");
+    console.error(
+      "The main bundle has no inlined tray icon; a packaged app would ship without it.",
+    );
     process.exit(1);
   }
 }

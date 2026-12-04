@@ -17,6 +17,15 @@ const output = execFileSync(pnpmCommand, ["list", "-r", "--depth", "-1", "--json
 });
 const packages = JSON.parse(output);
 const packageNames = new Set(packages.map((pkg) => pkg.name));
+const publicPackages = packages.filter((pkg) => pkg.private !== true);
+
+if (publicPackages.length > 0) {
+  console.error("Workspace packages must stay private:");
+  for (const pkg of publicPackages) {
+    console.error(`  - ${pkg.name} (${path.relative(rootDir, pkg.path) || "."})`);
+  }
+  process.exit(1);
+}
 
 const missingFromFixedGroup = packages
   .filter((pkg) => !fixedGroup.has(pkg.name))

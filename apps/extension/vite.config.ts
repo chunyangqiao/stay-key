@@ -8,7 +8,7 @@ import { defineConfig } from "vite";
 import zip from "vite-plugin-zip-pack";
 
 import manifest from "./manifest.config.ts";
-import pkg from "./package.json" with { type: "json" };
+import rootPkg from "../../package.json" with { type: "json" };
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const sharedIconsDir = path.dirname(
@@ -23,7 +23,7 @@ export default defineConfig({
     crx({ manifest }),
     zip({
       outDir: path.resolve(rootDir, "../../release"),
-      outFileName: `stay-key-${pkg.version}.zip`,
+      outFileName: `stay-key-${rootPkg.version}.zip`,
     }),
   ],
   resolve: {

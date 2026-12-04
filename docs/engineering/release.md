@@ -1,8 +1,8 @@
 # Release
 
-`main` publishes the stable extension. The packages stay private, so the release is the GitHub Release and its zip, not an npm publish.
+`main` publishes one stable dual-client release. The packages stay private, so the release is the GitHub Release and its artifacts, not an npm publish.
 
-The root `stay-key` package owns the product version and the root `CHANGELOG.md`. All packages in its `fixed` group in [`.changeset/config.json`](../../.changeset/config.json), including `@stay-key/core`, `@stay-key/ui`, `@stay-key/protocol`, and `@stay-key/extension`, share that version. Write changesets against `"stay-key"`. `pnpm check:workspace` fails when a workspace package is missing from that group; CI runs it.
+The root `stay-key` package owns the product version and the root `CHANGELOG.md`. All packages in its `fixed` group in [`.changeset/config.json`](../../.changeset/config.json), including `@stay-key/core`, `@stay-key/ui`, `@stay-key/protocol`, `@stay-key/assets`, `@stay-key/extension`, and `@stay-key/desktop`, share that version. Write changesets against `"stay-key"`. `pnpm check:workspace` fails when a workspace package is missing from that group or is not private; `pnpm check:version` fails when any package drifts from the root version. CI runs both checks.
 
 `.github/workflows/release.yml` is the source of truth for the job. This document is the contract around that job.
 
@@ -16,7 +16,18 @@ A release runs when a changeset markdown file other than `README.md` sits direct
 
 ## What CI publishes
 
-The workflow checks out the branch tip, runs `changeset version`, then `pnpm build`. `pnpm build` runs in every workspace package. The extension build writes the zip to `release/stay-key-<version>.zip` at the repo root, and that directory stays untracked. CI commits the version bump as `chore: version packages`, fast-forwards it to the same branch, then creates GitHub Release `v<version>` with the zip. The release notes are the new `CHANGELOG.md` section.
+The workflow checks out the branch tip, runs `changeset version`, verifies the candidate, and commits the version bump as `chore: version packages`. It then builds the Extension and both Desktop targets in parallel. The publish job runs only after every build succeeds, validates the complete artifact set, and creates GitHub Release `v<version>` with all files. The release notes are the new `CHANGELOG.md` section.
+
+`release/` stays untracked. A complete release contains:
+
+- `stay-key-<version>.zip`
+- `stay-key-desktop-macos-<version>.dmg`
+- `stay-key-desktop-macos-<version>.zip`
+- `stay-key-desktop-windows-x64-<version>.exe`
+- `stay-key-desktop-windows-x64-<version>.nupkg`
+- `stay-key-desktop-windows-x64-<version>-RELEASES`
+
+`pnpm check:release` verifies that exact set and rejects missing, empty, stale, or mixed-version files.
 
 Use the subject `chore: version packages` only for that CI commit. When that commit is already on the branch and its Release is missing, the workflow builds and publishes that version instead of bumping again.
 
@@ -24,8 +35,15 @@ Keep `privatePackages.version` in `.changeset/config.json` set to `true`. With i
 
 ## Chrome manifest version
 
-Chrome accepts one to four dot-separated integers in `version`, and each integer is from 0 through 65536. `apps/extension/manifest.config.ts` stores the changesets version in `version_name` and derives `version` from it:
+Chrome accepts one to four dot-separated integers in `version`, and each integer is from 0 through 65535. `apps/extension/manifest.config.ts` reads the root product version, stores it in `version_name`, and derives `version` through the shared `scripts/chrome-extension-version.mjs` helper:
 
-- `0.1.1` stays `0.1.1`.
+- `0.2.0` stays `0.2.0`.
+- `0.2.0-beta.1` becomes `0.2.0.2`.
 
-The settings screens show `version_name`, so the UI shows the changesets version.
+The Extension build verifies the emitted manifest against the root version. The settings screens show `version_name`, so the UI shows the changesets version.
+
+## Desktop version and signing
+
+`apps/desktop/forge.config.ts` passes the root product version to Electron Packager as `appVersion`, which becomes the packaged app version and `app.getVersion()` result. Local `pnpm --filter @stay-key/desktop make` builds are unsigned.
+
+Formal Release jobs set `STAY_KEY_RELEASE=true`. On macOS, Forge requires `MACOS_SIGNING_IDENTITY` and `MACOS_NOTARY_PROFILE`; the workflow imports `MACOS_CERTIFICATE_BASE64` with `MACOS_CERTIFICATE_PASSWORD`, creates a temporary keychain, and stores notarization credentials from `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. On Windows, Forge requires `WINDOWS_CERTIFICATE_FILE` and `WINDOWS_CERTIFICATE_PASSWORD`; the workflow decodes `WINDOWS_CERTIFICATE_BASE64` into a temporary PFX file. Missing credentials fail the build before publication.
