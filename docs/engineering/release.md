@@ -27,7 +27,7 @@ The workflow checks out the branch tip, runs `changeset version`, verifies the c
 - `stay-key-desktop-windows-x64-<version>.nupkg`
 - `stay-key-desktop-windows-x64-<version>-RELEASES`
 
-`pnpm check:release` verifies that exact set and rejects missing, empty, stale, or mixed-version files. Before upload, the macOS job verifies the app signature and notarization staple with `codesign`, `stapler`, and `spctl`; the Windows job verifies both the installer and application executable with `Get-AuthenticodeSignature`. `pnpm check:actions` statically validates the workflow files in CI.
+`pnpm check:release` verifies that exact set and rejects missing, empty, stale, or mixed-version files. Before upload, the macOS job verifies the app signature and notarization staple with `codesign`, `stapler`, and `spctl`. The Windows job verifies both the installer and application executable with `Get-AuthenticodeSignature`, silently installs the Squirrel package on the clean runner, verifies the installed executable, and launches it with a disposable profile. `pnpm check:actions` statically validates the workflow files in CI.
 
 Use the subject `chore: version packages` only for that CI commit. When that commit is already on the branch and its Release is missing, the workflow builds and publishes that version instead of bumping again.
 
@@ -44,6 +44,6 @@ The Extension build verifies the emitted manifest against the root version. The 
 
 ## Desktop version and signing
 
-`apps/desktop/forge.config.ts` passes the root product version to Electron Packager as `appVersion`, which becomes the packaged app version and `app.getVersion()` result. Local `pnpm --filter @stay-key/desktop make` builds are unsigned.
+`apps/desktop/forge.config.ts` passes the root product version to Electron Packager as `appVersion`, which becomes the packaged app version and `app.getVersion()` result. Local `pnpm --filter @stay-key/desktop make` builds are unsigned and mark the app, DMG/ZIP, and Squirrel installer as `Stay Key (Unsigned)`; the Windows Squirrel package uses `stay-key-unsigned`. The release collector requires `STAY_KEY_RELEASE=true` and rejects any `(Unsigned)` output, so local builds cannot enter the formal artifact set.
 
 Formal Release jobs set `STAY_KEY_RELEASE=true`. On macOS, Forge requires `MACOS_SIGNING_IDENTITY` and `MACOS_NOTARY_PROFILE`; the workflow imports `MACOS_CERTIFICATE_BASE64` with `MACOS_CERTIFICATE_PASSWORD`, creates a temporary keychain, and stores notarization credentials from `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. On Windows, Forge requires `WINDOWS_CERTIFICATE_FILE` and `WINDOWS_CERTIFICATE_PASSWORD`; the workflow decodes `WINDOWS_CERTIFICATE_BASE64` into a temporary PFX file. Missing credentials fail the build before publication.

@@ -55,7 +55,7 @@ const windowsCertificate =
 
 const config: ForgeConfig = {
   packagerConfig: {
-    name: "Stay Key",
+    name: releaseBuild ? "Stay Key" : "Stay Key (Unsigned)",
     executableName: "stay-key",
     appVersion: rootPkg.version,
     asar: true,
@@ -79,7 +79,7 @@ const config: ForgeConfig = {
       name: "@electron-forge/maker-squirrel",
       platforms: ["win32"],
       config: {
-        name: "stay-key",
+        name: releaseBuild ? "stay-key" : "stay-key-unsigned",
         noMsi: true,
         noDelta: true,
         ...windowsCertificate,

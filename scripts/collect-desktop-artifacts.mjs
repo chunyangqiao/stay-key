@@ -29,11 +29,28 @@ function versionPattern(version, suffixPattern) {
   return new RegExp(`${escapedVersion}${suffixPattern}`, "i");
 }
 
-export async function collectDesktopArtifacts({ rootDir, platform, version }) {
+export async function collectDesktopArtifacts({
+  rootDir,
+  platform,
+  version,
+  releaseBuild = false,
+}) {
+  if (!releaseBuild) {
+    throw new Error("Refusing to collect unsigned local Desktop artifacts for a release.");
+  }
+
   const makeDir = path.join(rootDir, "apps/desktop/out/make");
   const releaseDir = path.join(rootDir, "release");
   await mkdir(releaseDir, { recursive: true });
   const files = await listFiles(makeDir);
+  const unsigned = files.filter((file) => /\(unsigned\)|-unsigned/i.test(path.basename(file)));
+  if (unsigned.length > 0) {
+    throw new Error(
+      `Refusing unsigned local Desktop artifacts:\n${unsigned
+        .map((file) => `  - ${path.relative(rootDir, file)}`)
+        .join("\n")}`,
+    );
+  }
 
   let selected;
   if (platform === "darwin") {
@@ -91,6 +108,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     rootDir,
     platform,
     version: packageJson.version,
+    releaseBuild: process.env.STAY_KEY_RELEASE === "true",
   });
   console.log(`Collected ${artifacts.length} Desktop release artifacts.`);
 }
