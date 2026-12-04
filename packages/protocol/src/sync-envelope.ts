@@ -6,6 +6,7 @@ import {
 } from "@stay-key/core";
 import { z } from "zod";
 
+import { SYNC_PROTOCOL_VERSION } from "./constants.mjs";
 import { authRevisionSchema, syncRevisionSchema } from "./sync-revision";
 
 import type {
@@ -16,7 +17,7 @@ import type {
 } from "./sync-error";
 import type { PersistedVault } from "@stay-key/core";
 
-export const SYNC_PROTOCOL_VERSION = 2;
+export { SYNC_PROTOCOL_VERSION } from "./constants.mjs";
 
 const syncVaultSchema = persistedVaultSchema
   .extend({

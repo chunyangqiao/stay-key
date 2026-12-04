@@ -1,18 +1,9 @@
 import { z } from "zod";
 
-import { SYNC_PROTOCOL_VERSION } from "./sync-envelope";
+import { SYNC_PROTOCOL_VERSION, SYNC_SERVICE_PATHS } from "./constants.mjs";
 import { authRevisionSchema, syncRevisionSchema } from "./sync-revision";
 
-export const SYNC_SERVICE_HOST = "127.0.0.1";
-export const SYNC_SERVICE_PORT = 58321;
-
-export const SYNC_SERVICE_PATHS = {
-  health: "/v1/health",
-  pairing: "/v1/pairing",
-  envelope: "/v1/envelope",
-  migration: "/v1/migration",
-  events: "/v1/events",
-} as const;
+export { SYNC_SERVICE_HOST, SYNC_SERVICE_PATHS, SYNC_SERVICE_PORT } from "./constants.mjs";
 
 export const SYNC_WEBSOCKET_TOKEN_PARAM = "token";
 export const SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM = "protocolVersion";

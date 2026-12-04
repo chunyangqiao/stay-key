@@ -169,6 +169,15 @@ importers:
       '@changesets/cli':
         specifier: ^3.0.3
         version: 3.0.3
+      '@electron/asar':
+        specifier: ^4.3.4
+        version: 4.3.4
+      '@stay-key/protocol':
+        specifier: workspace:*
+        version: link:packages/protocol
+      actionlint:
+        specifier: ^2.0.6
+        version: 2.0.6
       agent-browser:
         specifier: ^0.45.0
         version: 0.45.0
@@ -1689,6 +1698,9 @@ packages:
     resolution: {integrity: sha512-oJlA3XiRm7Cyk6qFD2Jn8ak9B7jSy0qy00ADO3+8dpT0LSjFihQYv4C02LFCSYJV3Q37xYwwRy5m+IpIiUzqWw==}
     engines: {node: '>=0.4.0'}
     hasBin: true
+
+  actionlint@2.0.6:
+    resolution: {integrity: sha512-tNx8f48yJNSLXTIygGntu5dSZlIZblDt8sR7pIs7EEmmb2PkEF87d+3UKZV2GUgCuN9Awj7k4ZPrwdAxFWEqgw==}
 
   agent-browser@0.45.0:
     resolution: {integrity: sha512-lzdtbRwTthLy/2FyxYBWpiI7rg6CGojoVjym1UP59hWwdTYDGSO13XwzQiEvYaInvDstHmNC5UBW7rXp6vMXMA==}
@@ -4872,6 +4884,8 @@ snapshots:
       acorn: 8.19.0
 
   acorn@8.19.0: {}
+
+  actionlint@2.0.6: {}
 
   agent-browser@0.45.0:
     optionalDependencies:

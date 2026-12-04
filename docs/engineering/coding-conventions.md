@@ -163,10 +163,19 @@ choose numeric fixtures (timestamps, ids) that cannot collide with that
 substring: a `cachedAt` of `123456` serializes into the PIN `"123456"` and fails
 the assertion by coincidence.
 
+Keep expected values independent when a test verifies a public contract such
+as artifact names or protocol wire values. Importing the production constant
+into the assertion makes the test unable to detect drift in that constant.
+
 ## General
 
 Use a helper that already exists before adding a second implementation.
 Import each module once.
+
+Workspace-related scripts must use `scripts/list-workspace-packages.mjs` so
+`pnpm-workspace.yaml` remains the authoritative package list. Node scripts must
+import protocol values from `@stay-key/protocol/constants` instead of scanning
+TypeScript source.
 
 Prefer a named capture group in a regular expression.
 

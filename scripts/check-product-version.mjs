@@ -1,25 +1,14 @@
-import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { chromeExtensionVersion } from "./chrome-extension-version.mjs";
+import { listWorkspacePackages } from "./list-workspace-packages.mjs";
 
 async function readPackage(packageDir) {
   const packageJsonPath = path.join(packageDir, "package.json");
   const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8"));
   return { packageDir, packageJson };
-}
-
-function listWorkspacePackages(rootDir) {
-  const pnpmCommand = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-  const output = execFileSync(pnpmCommand, ["list", "-r", "--depth", "-1", "--json"], {
-    cwd: rootDir,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "inherit"],
-    shell: process.platform === "win32",
-  });
-  return JSON.parse(output);
 }
 
 export async function checkProductVersion(rootDir) {

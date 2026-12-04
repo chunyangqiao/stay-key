@@ -27,7 +27,7 @@ The workflow checks out the branch tip, runs `changeset version`, verifies the c
 - `stay-key-desktop-windows-x64-<version>.nupkg`
 - `stay-key-desktop-windows-x64-<version>-RELEASES`
 
-`pnpm check:release` verifies that exact set and rejects missing, empty, stale, or mixed-version files.
+`pnpm check:release` verifies that exact set and rejects missing, empty, stale, or mixed-version files. Before upload, the macOS job verifies the app signature and notarization staple with `codesign`, `stapler`, and `spctl`; the Windows job verifies both the installer and application executable with `Get-AuthenticodeSignature`. `pnpm check:actions` statically validates the workflow files in CI.
 
 Use the subject `chore: version packages` only for that CI commit. When that commit is already on the branch and its Release is missing, the workflow builds and publishes that version instead of bumping again.
 
