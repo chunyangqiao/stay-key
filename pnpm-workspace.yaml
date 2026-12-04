@@ -5,6 +5,9 @@ packages:
 allowBuilds:
   agent-browser: true
   electron: true
+  electron-winstaller: true
+  fs-xattr: true
+  macos-alias: true
 # Electron Forge's system check demands an explicit hoist pattern. This is pnpm's own default.
 hoistPattern:
   - "*"

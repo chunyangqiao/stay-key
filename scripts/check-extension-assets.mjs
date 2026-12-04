@@ -2,11 +2,24 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { chromeExtensionVersion } from "./chrome-extension-version.mjs";
+
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = path.join(rootDir, "apps/extension/dist");
 const sourceDir = path.join(rootDir, "packages/assets/icons");
 
 const manifest = JSON.parse(await readFile(path.join(distDir, "manifest.json"), "utf8"));
+const productPackage = JSON.parse(await readFile(path.join(rootDir, "package.json"), "utf8"));
+if (
+  manifest.version !== chromeExtensionVersion(productPackage.version) ||
+  manifest.version_name !== productPackage.version
+) {
+  console.error(
+    `Built manifest version ${manifest.version}/${manifest.version_name} does not match product version ${productPackage.version}.`,
+  );
+  process.exit(1);
+}
+
 const iconPaths = new Set([
   ...Object.values(manifest.icons ?? {}),
   ...Object.values(manifest.action?.default_icon ?? {}),
@@ -21,7 +34,9 @@ for (const iconPath of iconPaths) {
   const built = await readFile(path.join(distDir, iconPath));
   const source = await readFile(path.join(sourceDir, path.basename(iconPath)));
   if (!built.equals(source)) {
-    console.error(`Built icon ${iconPath} differs from packages/assets/icons/${path.basename(iconPath)}.`);
+    console.error(
+      `Built icon ${iconPath} differs from packages/assets/icons/${path.basename(iconPath)}.`,
+    );
     process.exit(1);
   }
 }

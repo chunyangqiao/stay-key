@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "electron-forge start",
     "build": "tsc -b && electron-forge package && node ../../scripts/check-desktop-assets.mjs",
+    "make": "tsc -b && electron-forge make",
     "typecheck": "tsc -b",
     "lint": "oxlint --deny-warnings src tests && oxfmt --check src tests",
     "lint:fix": "oxlint --fix src tests && oxfmt --write src tests",
@@ -19,6 +20,9 @@
   "license": "MIT",
   "devDependencies": {
     "@electron-forge/cli": "^8.0.1",
+    "@electron-forge/maker-dmg": "^8.0.1",
+    "@electron-forge/maker-squirrel": "^8.0.1",
+    "@electron-forge/maker-zip": "^8.0.1",
     "@electron-forge/plugin-vite": "^8.0.1",
     "@electron-forge/shared-types": "^8.0.1",
     "@tailwindcss/vite": "^4.3.3",
