@@ -24,6 +24,13 @@ for (const relativePath of [
   });
 }
 
+test("root exposes release and workflow guardrails", async () => {
+  const scripts = await readScripts("package.json");
+  for (const script of ["check:actions", "check:release", "read:desktop-version"]) {
+    assert.equal(typeof scripts[script], "string", `package.json is missing ${script}`);
+  }
+});
+
 test("shared packages remain private and outside npm publication", async () => {
   for (const relativePath of [
     "packages/assets/package.json",

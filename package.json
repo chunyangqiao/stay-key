@@ -9,13 +9,15 @@
     "build": "node scripts/check-node-version.mjs && pnpm check:version && pnpm -r build",
     "typecheck": "pnpm check:version && pnpm -r typecheck",
     "check:workspace": "node scripts/check-workspace-packages.mjs",
+    "check:actions": "node scripts/check-github-actions.mjs",
     "check:version": "node scripts/check-product-version.mjs",
     "check:release": "node scripts/check-release-artifacts.mjs",
+    "read:desktop-version": "node scripts/read-packaged-app-version.mjs",
     "lint": "oxlint --deny-warnings scripts && oxfmt --check scripts && pnpm -r lint",
     "lint:fix": "oxlint --fix scripts && oxfmt --write scripts && pnpm -r lint:fix",
     "fmt": "oxfmt --write scripts && pnpm -r fmt",
     "fmt:check": "oxfmt --check scripts && pnpm -r fmt:check",
-    "test": "node scripts/check-node-version.mjs && node --test scripts/product-version.test.mjs scripts/release-artifacts.test.mjs scripts/workspace-tasks.test.mjs scripts/collect-desktop-artifacts.test.mjs && pnpm -r test",
+    "test": "node scripts/check-node-version.mjs && node scripts/run-script-tests.mjs && pnpm -r test",
     "test:extension:browser": "node scripts/check-node-version.mjs && node scripts/test-extension-browser.mjs",
     "preinstall": "node scripts/check-node-version.mjs",
     "prepare": "husky"
@@ -39,14 +41,24 @@
   "type": "module",
   "devDependencies": {
     "@changesets/cli": "^3.0.3",
+    "@electron/asar": "^4.3.4",
+    "actionlint": "^2.0.6",
     "agent-browser": "^0.45.0",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.0",
     "oxfmt": "^0.74.0",
     "oxlint": "^1.89.0",
+    "@stay-key/protocol": "workspace:*",
     "ws": "^8.23.1"
   },
   "lint-staged": {
+    "scripts/**/*.{js,mjs,cjs}": [
+      "oxlint --fix",
+      "oxfmt --write"
+    ],
+    ".github/workflows/*.yml": [
+      "pnpm check:actions"
+    ],
     "{apps,packages}/*/{src,tests}/**/*.{js,jsx,ts,tsx,mjs,cjs}": [
       "oxlint --fix",
       "oxfmt --write"

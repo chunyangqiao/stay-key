@@ -1,11 +1,17 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdtemp, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  SYNC_PROTOCOL_VERSION,
+  SYNC_SERVICE_HOST,
+  SYNC_SERVICE_PATHS,
+  SYNC_SERVICE_PORT,
+} from "@stay-key/protocol/constants";
 import { WebSocketServer } from "ws";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -14,8 +20,8 @@ const headless = process.argv.includes("--headless");
 
 const PAIRING_CODE = "ABCD2345";
 const CLIENT_TOKEN = "smoke-client-token";
-const PAIRING_PATH = "/v1/pairing";
-const EVENTS_PATH = "/v1/events";
+const PAIRING_PATH = SYNC_SERVICE_PATHS.pairing;
+const EVENTS_PATH = SYNC_SERVICE_PATHS.events;
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -63,21 +69,6 @@ function runBuild() {
       `pnpm --filter @stay-key/extension build failed with exit code ${result.status}.`,
     );
   }
-}
-
-async function readSyncServiceAddress() {
-  const source = await readFile(path.join(root, "packages/protocol/src/sync-transport.ts"), "utf8");
-  const envelopeSource = await readFile(
-    path.join(root, "packages/protocol/src/sync-envelope.ts"),
-    "utf8",
-  );
-  const host = /SYNC_SERVICE_HOST\s*=\s*"([^"]+)"/.exec(source)?.[1];
-  const port = /SYNC_SERVICE_PORT\s*=\s*(\d+)/.exec(source)?.[1];
-  const protocolVersion = /SYNC_PROTOCOL_VERSION\s*=\s*(\d+)/.exec(envelopeSource)?.[1];
-  if (host === undefined || port === undefined || protocolVersion === undefined) {
-    throw new Error("Could not read the sync service address and protocol version.");
-  }
-  return { host, port: Number(port), protocolVersion: Number(protocolVersion) };
 }
 
 async function startFakeDesktop({ host, port, protocolVersion }) {
@@ -469,7 +460,11 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 
 try {
   runBuild();
-  desktop = await startFakeDesktop(await readSyncServiceAddress());
+  desktop = await startFakeDesktop({
+    host: SYNC_SERVICE_HOST,
+    port: SYNC_SERVICE_PORT,
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+  });
   const launched = await launchChrome();
   launchedChrome = launched;
   profileDir = launched.profileDir;

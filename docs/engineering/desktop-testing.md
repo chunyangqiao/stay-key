@@ -20,6 +20,16 @@ Run the cheapest check that covers the change, then widen:
 3. The repository gates: `pnpm lint`, `pnpm typecheck`, `pnpm test`.
 4. Packaged output only when the artifact itself is the deliverable. `electron-forge package` downloads the Electron binary while its spinner reads `Copying files`; on a slow link set `ELECTRON_MIRROR=https://cdn.npmmirror.com/binaries/electron/` and bound the wait. CI's `pnpm build` covers the release path.
 
+### Packaged app version
+
+Read the version from the packaged `app.asar` in memory:
+
+```sh
+pnpm read:desktop-version "apps/desktop/out/Stay Key-darwin-arm64/Stay Key.app"
+```
+
+The helper accepts either an `.asar` archive or a packaged app directory. It never extracts files into the working tree, so it cannot overwrite repository manifests.
+
 ## Native smoke checks
 
 Smoke-test native file dialogs, window behavior, and the tray in a real Electron process. Start a disposable profile and use synthetic data only:

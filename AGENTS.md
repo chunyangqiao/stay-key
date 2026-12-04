@@ -12,7 +12,8 @@
 
 - After making code changes, run `pnpm lint:fix` at the repo root (or `pnpm --filter <package> lint:fix`). It also formats the package, so no separate `pnpm fmt` is needed.
 - Before finishing, run `pnpm lint` (warnings fail the check) and `pnpm typecheck`.
-- `pnpm check:workspace` verifies every workspace package is registered in the Changesets fixed group. CI runs it with the other checks.
+- `pnpm check:workspace`, `pnpm check:version`, and `pnpm check:actions` verify package registration, product-version drift, and GitHub Actions workflows. CI runs them with the other checks.
+- For dependency inspection, use precise package paths, `pnpm why`, or `require.resolve`; avoid recursive listings of `node_modules`.
 - CI runs those checks and `pnpm test` on every pull request; the pre-commit hook only formats and lints staged files.
 - Run one test file with `pnpm --filter @stay-key/<package> test <path>`; adding `-- --run <path>` re-runs the whole package. Run the full `pnpm test` once before finishing.
 - Run long builds unpiped so their progress stays visible; a pipe such as `| tail` buffers everything until the command exits, which reads as a hang.
@@ -60,7 +61,7 @@ Sidepanel does not import `src/background`. Put a module that more than one cont
 
 ## Release
 
-`main` publishes the stable GitHub Release. Feature-branch pushes do not publish. Read `docs/engineering/release.md` before adding a changeset, changing the package version, editing `.github/workflows/release.yml`, or changing the manifest version in `manifest.config.ts`.
+`main` publishes the stable GitHub Release. Feature-branch pushes do not publish. Read `docs/engineering/release.md` before adding a changeset, changing the package version, editing `.github/workflows/release.yml`, or changing the manifest version in `manifest.config.ts`. The root `package.json` is the product-version source; verify changes with `pnpm check:version` and release artifacts with `pnpm check:release`.
 
 - Ship a change with `pnpm exec changeset` on the feature branch. Leave the version bump to CI.
 

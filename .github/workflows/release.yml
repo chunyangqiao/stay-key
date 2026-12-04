@@ -30,21 +30,8 @@ jobs:
           git fetch origin "${GITHUB_REF_NAME}"
           git checkout -B "${GITHUB_REF_NAME}" "origin/${GITHUB_REF_NAME}"
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 12.15.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        env:
-          HUSKY: "0"
+      - name: Setup Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
 
       - name: Detect pending changesets
         id: changesets
@@ -97,6 +84,7 @@ jobs:
         if: steps.decision.outputs.release == 'true'
         run: |
           pnpm check:workspace
+          pnpm check:actions
           pnpm check:version
           pnpm lint
           pnpm typecheck
@@ -132,21 +120,8 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.ref }}
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 12.15.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        env:
-          HUSKY: "0"
+      - name: Setup Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
 
       - name: Build Extension ZIP
         run: pnpm --filter @stay-key/extension build
@@ -168,21 +143,8 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.ref }}
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 12.15.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        env:
-          HUSKY: "0"
+      - name: Setup Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
 
       - name: Import signing identity and store notarization credentials
         env:
@@ -221,6 +183,18 @@ jobs:
           MACOS_NOTARY_PROFILE: stay-key-release
         run: pnpm --filter @stay-key/desktop make --platform darwin --arch universal
 
+      - name: Verify macOS signature and notarization
+        run: |
+          set -euo pipefail
+          app_path="$(find apps/desktop/out -type d -name 'Stay Key.app' -print -quit)"
+          if [ -z "$app_path" ]; then
+            echo "Missing packaged Stay Key.app"
+            exit 1
+          fi
+          codesign --verify --deep --strict --verbose=2 "$app_path"
+          xcrun stapler validate "$app_path"
+          spctl --assess --type execute --verbose=2 "$app_path"
+
       - name: Verify and collect macOS artifacts
         run: |
           node scripts/check-desktop-assets.mjs
@@ -243,21 +217,8 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.ref }}
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 12.15.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        env:
-          HUSKY: "0"
+      - name: Setup Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
 
       - name: Decode signing certificate
         env:
@@ -279,6 +240,23 @@ jobs:
           STAY_KEY_RELEASE: "true"
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: pnpm --filter @stay-key/desktop make --platform win32 --arch x64
+
+      - name: Verify Windows signatures
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem apps/desktop/out/make -Recurse -Filter '* Setup.exe' |
+            Select-Object -First 1
+          $appExecutable = Get-ChildItem apps/desktop/out -Recurse -Filter 'stay-key.exe' |
+            Select-Object -First 1
+          if (-not $installer -or -not $appExecutable) {
+            throw "Missing signed Windows installer or application executable."
+          }
+          foreach ($path in @($installer.FullName, $appExecutable.FullName)) {
+            $signature = Get-AuthenticodeSignature $path
+            if ($signature.Status -ne 'Valid') {
+              throw "Invalid Windows signature for ${path}: $($signature.Status)"
+            }
+          }
 
       - name: Verify and collect Windows artifacts
         run: |

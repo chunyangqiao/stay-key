@@ -1,21 +1,15 @@
-import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { listWorkspacePackages } from "./list-workspace-packages.mjs";
+
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const pnpmCommand = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 
 const config = JSON.parse(await readFile(path.join(rootDir, ".changeset/config.json"), "utf8"));
 const fixedGroup = new Set(config.fixed.flat());
 
-const output = execFileSync(pnpmCommand, ["list", "-r", "--depth", "-1", "--json"], {
-  cwd: rootDir,
-  encoding: "utf8",
-  stdio: ["ignore", "pipe", "inherit"],
-  shell: process.platform === "win32",
-});
-const packages = JSON.parse(output);
+const packages = listWorkspacePackages(rootDir);
 const packageNames = new Set(packages.map((pkg) => pkg.name));
 const publicPackages = packages.filter((pkg) => pkg.private !== true);
 
