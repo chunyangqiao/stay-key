@@ -1,5 +1,7 @@
+import { createVaultService } from "@stay-key/core";
 import { expect, vi } from "vitest";
 
+import { chromeVaultStorage } from "../src/shared/vault/vault-storage";
 import { createWebLocksStub } from "./web-locks-stub";
 
 type MessageListener = (
@@ -7,6 +9,12 @@ type MessageListener = (
   sender: unknown,
   sendResponse: (response: unknown) => void,
 ) => boolean;
+
+export function createLocalVault(
+  input: Parameters<ReturnType<typeof createVaultService>["createVault"]>[0],
+) {
+  return createVaultService(chromeVaultStorage).createVault(input);
+}
 
 export function installRuntime() {
   vi.resetModules();

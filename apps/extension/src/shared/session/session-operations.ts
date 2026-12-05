@@ -1,4 +1,5 @@
 import {
+  assertCurrentEntries,
   encryptVaultPayload,
   mergeVaultSettings,
   resetPinVault,
@@ -14,21 +15,19 @@ import {
 import { chromeVaultSession } from "./session-persistence";
 
 import type { DesktopConnection } from "../sync/desktop-connection";
-import type { PersistedVault, VaultPayload, VaultSettings } from "@stay-key/core";
-
-export async function sessionIsAuthorized(stamp: number): Promise<boolean> {
-  return (await chromeVaultSession.runUnlocked(stamp, async () => true)) === true;
-}
+import type { PersistedVault, VaultEntry, VaultPayload, VaultSettings } from "@stay-key/core";
 
 export async function saveSessionPayload(
   payload: VaultPayload,
   stamp: number,
-  { cancelOnLock = false } = {},
+  baseEntries: VaultEntry[] | undefined,
 ): Promise<boolean> {
   return (
-    (await chromeVaultSession.runUnlocked(stamp, async ({ dek, vault }) => {
-      const stillCurrent = cancelOnLock ? () => chromeVaultSession.isCurrent(stamp) : undefined;
-      const next = await saveVaultPayload(dek, vault, payload, stillCurrent);
+    (await chromeVaultSession.runUnlocked(stamp, async ({ dek, vault, payload: current }) => {
+      assertCurrentEntries(current.entries, baseEntries);
+      const next = await saveVaultPayload(dek, vault, payload, () =>
+        chromeVaultSession.isCurrent(stamp),
+      );
       if (!next) {
         return false;
       }
@@ -96,7 +95,11 @@ async function commitVault(
 
 async function submitSessionUpdate(
   connection: DesktopConnection,
-  compute: (active: { dek: CryptoKey; vault: PersistedVault }) => Promise<PersistedVault>,
+  compute: (active: {
+    dek: CryptoKey;
+    vault: PersistedVault;
+    payload: VaultPayload;
+  }) => Promise<PersistedVault>,
   authChanged: boolean,
 ): Promise<boolean> {
   const stamp = chromeVaultSession.stamp();
@@ -113,10 +116,14 @@ async function submitSessionUpdate(
 export function submitSessionPayload(
   payload: VaultPayload,
   connection: DesktopConnection,
+  baseEntries: VaultEntry[] | undefined,
 ): Promise<boolean> {
   return submitSessionUpdate(
     connection,
-    ({ dek, vault }) => encryptVaultPayload(dek, vault, payload),
+    ({ dek, vault, payload: current }) => {
+      assertCurrentEntries(current.entries, baseEntries);
+      return encryptVaultPayload(dek, vault, payload);
+    },
     false,
   );
 }

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import {
+  assertCurrentEntries,
   createVaultService,
   createVaultSession,
   DEFAULT_CLIPBOARD_CLEAR_MS,
@@ -32,6 +33,7 @@ import type { PairingManager } from "./pairing";
 import type { DesktopPreferences, PreferencesStorage } from "./preferences-storage";
 import type {
   PersistedVault,
+  VaultEntry,
   VaultPayload,
   VaultSessionStorage,
   VaultStorage,
@@ -58,6 +60,7 @@ const requestSchema = z.discriminatedUnion("type", [
     type: z.literal("save-entries"),
     entries: z.array(vaultEntrySchema),
     sessionId: z.string(),
+    baseEntries: z.array(vaultEntrySchema).optional(),
   }),
   z.object({ type: z.literal("update-settings"), partial: vaultSettingsSchema.partial() }),
   z.object({ type: z.literal("reset-pin"), pin: z.string() }),
@@ -300,9 +303,14 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
     });
   }
 
-  async function savePayload(payload: VaultPayload, stamp: number): Promise<boolean> {
+  async function savePayload(
+    payload: VaultPayload,
+    stamp: number,
+    baseEntries: VaultEntry[] | undefined,
+  ): Promise<boolean> {
     return (
-      (await session.runUnlocked(stamp, async ({ dek, vault }) => {
+      (await session.runUnlocked(stamp, async ({ dek, vault, payload: current }) => {
+        assertCurrentEntries(current.entries, baseEntries);
         const next = await vaultService.saveVaultPayload(
           dek,
           vault,
@@ -476,7 +484,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
         if (!isAuthorized(request.sessionId)) {
           return false;
         }
-        return savePayload({ entries: request.entries }, session.stamp());
+        return savePayload({ entries: request.entries }, session.stamp(), request.baseEntries);
       }
       case "update-settings": {
         const { security, display } = partitionSettingsUpdate(request.partial);

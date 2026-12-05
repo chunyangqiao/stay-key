@@ -43,7 +43,7 @@ import {
   readMigrationRecord,
 } from "@/shared/sync/chrome-desktop-migration";
 import { vaultFingerprint } from "@/shared/sync/vault-fingerprint";
-import { createVault, unlockWithPin, unlockWithRecoveryAnswer } from "@/shared/vault/vault";
+import { unlockWithPin, unlockWithRecoveryAnswer } from "@/shared/vault/vault";
 import { readPersistedVault } from "@/shared/vault/vault-storage";
 
 import { readPreferences, writePreferences } from "./preferences";
@@ -55,14 +55,6 @@ import type { LockReason, StayKeyAppInfo, StayKeyState, SyncStatus } from "@stay
 
 const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("hydrate") }),
-  z.object({
-    type: z.literal("create-vault"),
-    input: z.object({
-      pin: z.string(),
-      recoveryQuestion: z.string(),
-      recoveryAnswer: z.string(),
-    }),
-  }),
   z.object({ type: z.literal("unlock-pin"), pin: z.string() }),
   z.object({ type: z.literal("unlock-recovery"), answer: z.string() }),
   z.object({ type: z.literal("lock") }),
@@ -72,6 +64,7 @@ const requestSchema = z.discriminatedUnion("type", [
     type: z.literal("save-entries"),
     entries: z.array(vaultEntrySchema),
     sessionId: z.string(),
+    baseEntries: z.array(vaultEntrySchema).optional(),
   }),
   z.object({ type: z.literal("update-settings"), partial: vaultSettingsSchema.partial() }),
   z.object({ type: z.literal("reset-pin"), pin: z.string() }),
@@ -260,7 +253,6 @@ async function checkVaultIdleLockNow(touch: boolean): Promise<boolean> {
 
 const revisionedRequests = new Set<ClientRequest["type"]>([
   "hydrate",
-  "create-vault",
   "unlock-pin",
   "unlock-recovery",
   "save-entries",
@@ -294,16 +286,6 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
       preferences = await readPreferences();
       await chromeVaultSession.hydrate();
       return undefined;
-    case "create-vault": {
-      if (syncStatus() !== "local-only") {
-        throw new Error("请先在 Desktop 中生成配对码，并在此扩展完成连接。");
-      }
-      lockReason = undefined;
-      const stamp = chromeVaultSession.stamp();
-      const { dek, vault } = await createVault(request.input);
-      await chromeVaultSession.setUnlockedSession({ dek, vault, payload: { entries: [] } }, stamp);
-      return undefined;
-    }
     case "unlock-pin":
     case "unlock-recovery": {
       if (await authUpdatePending()) {
@@ -348,9 +330,10 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
         return false;
       }
       const stamp = chromeVaultSession.stamp();
+      const payload = { entries: request.entries };
       return mode === "local"
-        ? saveSessionPayload({ entries: request.entries }, stamp, { cancelOnLock: true })
-        : submitSessionPayload({ entries: request.entries }, activeConnection);
+        ? saveSessionPayload(payload, stamp, request.baseEntries)
+        : submitSessionPayload(payload, activeConnection, request.baseEntries);
     }
     case "update-settings": {
       const { security, display } = partitionSettingsUpdate(request.partial);

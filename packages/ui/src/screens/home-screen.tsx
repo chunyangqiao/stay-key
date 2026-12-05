@@ -201,7 +201,7 @@ export function HomeScreen() {
 
   const persist = async (nextEntries: VaultEntry[]) => {
     const sessionId = client.getSnapshot().sessionId;
-    if (sessionId === undefined || !(await client.saveEntries(nextEntries, sessionId))) {
+    if (sessionId === undefined || !(await client.saveEntries(nextEntries, sessionId, entries))) {
       throw new Error("会话未解锁");
     }
   };

@@ -105,8 +105,10 @@ export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient
         }
       };
     },
-    async saveEntries(entries, sessionId) {
-      return (await send<boolean>({ type: "save-entries", entries, sessionId })) === true;
+    async saveEntries(entries, sessionId, baseEntries) {
+      return (
+        (await send<boolean>({ type: "save-entries", entries, sessionId, baseEntries })) === true
+      );
     },
     async updateSettings(partial) {
       return (await send<boolean>({ type: "update-settings", partial })) === true;

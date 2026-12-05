@@ -48,3 +48,30 @@ export function updateEntry(
 export function deleteEntry(entries: readonly VaultEntry[], id: string): VaultEntry[] {
   return entries.filter((entry) => entry.id !== id);
 }
+
+export function assertCurrentEntries(
+  current: readonly VaultEntry[],
+  base: readonly VaultEntry[] | undefined,
+): void {
+  if (base === undefined) {
+    return;
+  }
+  if (
+    base.length !== current.length ||
+    !base.every((entry, index) => {
+      const latest = current[index];
+      return (
+        latest !== undefined &&
+        entry.id === latest.id &&
+        entry.host === latest.host &&
+        entry.username === latest.username &&
+        entry.password === latest.password &&
+        entry.updatedAt === latest.updatedAt &&
+        entry.tags.length === latest.tags.length &&
+        entry.tags.every((tag, tagIndex) => tag === latest.tags[tagIndex])
+      );
+    })
+  ) {
+    throw new Error("保险库条目已更新，请重新操作。");
+  }
+}

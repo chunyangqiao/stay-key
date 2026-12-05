@@ -124,6 +124,19 @@ it("上次页面保存在本地，锁定后解锁与重启解锁都恢复到该�
   await restarted.handle({ type: "get-last-page" });
 });
 
+it("通过恢复答案解锁时先重设 PIN，不恢复上次访问的页面", async () => {
+  const { host } = await unlockedApp();
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
+  fireEvent.click(await screen.findByRole("button", { name: "立即锁定" }));
+  fireEvent.click(await screen.findByRole("button", { name: "忘记 PIN 码？" }));
+  fireEvent.change(await screen.findByPlaceholderText("输入答案"), {
+    target: { value: onboarding.recoveryAnswer },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "验证并继续" }));
+  expect(await screen.findByRole("heading", { name: "设置新的 PIN 码" })).toBeTruthy();
+  await host.handle({ type: "get-last-page" });
+});
+
 it("偏好读写失败不阻塞保险库界面", async () => {
   const host = createClientHost(hostPorts(userDataDir));
   await host.handle({ type: "hydrate" });

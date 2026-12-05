@@ -10,7 +10,6 @@ export const CLIENT_MESSAGE_CHANNEL = "stay-key:client";
 
 export type ClientRequest =
   | { type: "hydrate" }
-  | { type: "create-vault"; input: Parameters<StayKeyClient["createVault"]>[0] }
   | { type: "unlock-pin"; pin: string }
   | { type: "unlock-recovery"; answer: string }
   | { type: "lock" }
@@ -20,6 +19,7 @@ export type ClientRequest =
       type: "save-entries";
       entries: Parameters<StayKeyClient["saveEntries"]>[0];
       sessionId: string;
+      baseEntries?: Parameters<StayKeyClient["saveEntries"]>[2];
     }
   | { type: "update-settings"; partial: Parameters<StayKeyClient["updateSettings"]>[0] }
   | { type: "reset-pin"; pin: string }

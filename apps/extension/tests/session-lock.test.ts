@@ -6,8 +6,8 @@ import {
   watchChromeSessionRemoval,
   watchChromeSystemLock,
 } from "../src/shared/session/session-persistence";
-import { createVault } from "../src/shared/vault/vault";
 import { readPersistedVault } from "../src/shared/vault/vault-storage";
+import { createLocalVault } from "./chrome-runtime";
 import { createWebLocksStub } from "./web-locks-stub";
 
 afterEach(() => {
@@ -93,7 +93,7 @@ async function setupSession() {
   watchChromeSystemLock(() => {
     locking = background.lock();
   });
-  const { dek, vault } = await createVault({
+  const { dek, vault } = await createLocalVault({
     pin: "123456",
     recoveryQuestion: "First pet",
     recoveryAnswer: "Mochi the cat",

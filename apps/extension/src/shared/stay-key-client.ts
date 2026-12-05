@@ -85,8 +85,8 @@ export function createChromeStayKeyClient(): StayKeyClient {
     async hydrate() {
       await send({ type: "hydrate" });
     },
-    async createVault(input) {
-      await send({ type: "create-vault", input });
+    async createVault() {
+      throw new Error("请先在 Desktop 中创建保险库，再将扩展与 Desktop 配对。");
     },
     async unlockWithPin(pin) {
       const result = await send<UnlockOutcome>({ type: "unlock-pin", pin });
@@ -129,8 +129,10 @@ export function createChromeStayKeyClient(): StayKeyClient {
         window.clearInterval(interval);
       };
     },
-    async saveEntries(entries, sessionId) {
-      return (await send<boolean>({ type: "save-entries", entries, sessionId })) === true;
+    async saveEntries(entries, sessionId, baseEntries) {
+      return (
+        (await send<boolean>({ type: "save-entries", entries, sessionId, baseEntries })) === true
+      );
     },
     async updateSettings(partial) {
       return (await send<boolean>({ type: "update-settings", partial })) === true;
