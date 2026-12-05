@@ -43,6 +43,30 @@ Confirm the app starts with a fresh profile before testing. Use the `electron` s
 
 ## Dual-client acceptance
 
+CI runs `pnpm test:clients:smoke` after `pnpm build`, using the packaged Electron
+app and the built extension in real Chrome. For a local run, use a disposable
+Linux VM with Chrome, `dbus-daemon`, `gnome-keyring`, `libglib2.0-bin`, `xauth`,
+`xclip`, `xdotool`, and `xvfb`. Build both clients inside the VM first. Set
+`CHROME_PATH` if Chrome isn't in a standard location and `CHROME_DEVEL_SANDBOX`
+if its installed setuid sandbox helper isn't at `/opt/google/chrome/chrome-sandbox`.
+The smoke keeps the Electron renderer sandbox enabled. It starts its own X
+display and D-Bus keyring with temporary app profiles and synthetic entries; it
+will not reuse a running Desktop service or your default clipboard. This Linux
+package is a test artifact, not a supported release.
+
+The smoke checks onboarding, real pairing, both nonempty v1 migration choices,
+bidirectional entry CRUD, recovery and peer-session invalidation, offline cache
+reads and reconnect, and pairing revocation. It drives the built extension's
+side-panel page in a Chrome tab; the toolbar and tray are covered in the manual
+sign-off below. The native checks read the X clipboard after each copy and after
+the auto-clear delay, then exercise the real Open and Save dialogs on both
+clients. The extension uses its offscreen
+clipboard document so the clear does not depend on an open side panel;
+`clipboardWrite` writes or clears the selected value, and `clipboardRead` is
+needed only to avoid clearing a value that replaced it.
+
+### Supported-platform sign-off
+
 Build both clients with `pnpm build`. Use the current packaged Desktop and load
 `apps/extension/dist` unpacked from `chrome://extensions` in a disposable Chrome
 profile. Use a throwaway OS account or VM for native Keychain, clipboard, and

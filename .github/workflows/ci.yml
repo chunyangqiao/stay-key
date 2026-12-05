@@ -41,3 +41,12 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Install isolated desktop smoke dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dbus-daemon gnome-keyring libglib2.0-bin xauth xclip xdotool xvfb
+
+      - name: Packaged Desktop and Chrome smoke
+        run: pnpm test:clients:smoke
+        timeout-minutes: 8

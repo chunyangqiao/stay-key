@@ -1,7 +1,7 @@
 import { defineManifest } from "@crxjs/vite-plugin";
 
-import { chromeExtensionVersion } from "../../scripts/chrome-extension-version.mjs";
 import rootPkg from "../../package.json" with { type: "json" };
+import { chromeExtensionVersion } from "../../scripts/chrome-extension-version.mjs";
 
 export default defineManifest({
   manifest_version: 3,
@@ -31,7 +31,16 @@ export default defineManifest({
     service_worker: "src/background/index.ts",
     type: "module",
   },
-  permissions: ["sidePanel", "storage", "alarms", "tabs", "idle"],
+  permissions: [
+    "sidePanel",
+    "storage",
+    "alarms",
+    "tabs",
+    "idle",
+    "offscreen",
+    "clipboardRead",
+    "clipboardWrite",
+  ],
   host_permissions: ["http://127.0.0.1/*"],
   commands: {
     _execute_action: {

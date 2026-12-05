@@ -30,11 +30,18 @@ function installRuntime({
   const listeners = new Set<MessageListener>();
   let local: Record<string, unknown> = {};
   let session: Record<string, unknown> = {};
+  let offscreenOpen = false;
+  const writeClipboard = vi.fn<() => boolean>(() => true);
   vi.stubGlobal("navigator", {
-    clipboard: { writeText: vi.fn(async () => undefined), readText: vi.fn(async () => "") },
     locks: createWebLocksStub(),
   });
   vi.stubGlobal("chrome", {
+    offscreen: {
+      Reason: { CLIPBOARD: "CLIPBOARD" },
+      createDocument: async () => {
+        offscreenOpen = true;
+      },
+    },
     storage: {
       local: {
         get: async () => local,
@@ -65,13 +72,26 @@ function installRuntime({
       onUpdated: { addListener: () => undefined },
     },
     runtime: {
+      ContextType: { OFFSCREEN_DOCUMENT: "OFFSCREEN_DOCUMENT" },
       getManifest: () => ({ version: "0.2.0", version_name: "0.2.0" }),
+      getURL: (path: string) => `chrome-extension://test/${path}`,
+      getContexts: async () => (offscreenOpen ? [{}] : []),
       onMessage: {
         addListener: (next: MessageListener) => listeners.add(next),
         removeListener: (next: MessageListener) => listeners.delete(next),
       },
       sendMessage: (message: unknown) =>
         new Promise((resolve, reject) => {
+          if (
+            offscreenOpen &&
+            typeof message === "object" &&
+            message !== null &&
+            "target" in message &&
+            message.target === "offscreen-clipboard"
+          ) {
+            resolve(writeClipboard());
+            return;
+          }
           let handled = false;
           for (const listener of listeners) {
             handled = listener(message, {}, resolve) || handled;
@@ -84,6 +104,7 @@ function installRuntime({
   });
   return {
     local: () => local,
+    writeClipboard,
     emit(message: unknown) {
       for (const listener of listeners) {
         listener(message, {}, () => undefined);
@@ -167,7 +188,7 @@ it("unlocks and locks a legacy local vault without exposing key material", async
 });
 
 it("routes entries, settings, clipboard, and current-site commands through background", async () => {
-  installRuntime();
+  const { writeClipboard } = installRuntime();
   await seedLegacyVault();
   const { registerVaultMessages } = await import("../src/background/messages");
   const { createChromeStayKeyClient } = await import("../src/shared/stay-key-client");
@@ -202,8 +223,13 @@ it("routes entries, settings, clipboard, and current-site commands through backg
     expect(client.getSnapshot().entries).toEqual(entries);
     await expect(client.updateSettings({ listMaskEnabled: false })).resolves.toBe(true);
     expect(client.getSnapshot().settings.listMaskEnabled).toBe(false);
-    await client.copyText("secret");
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("secret");
+    await expect(client.copyText("secret")).resolves.toBeUndefined();
+    writeClipboard.mockReturnValueOnce(false);
+    await expect(client.copyText("secret")).rejects.toThrow();
+    await client.lock();
+    await expect(client.copyText("secret")).rejects.toThrow("会话未解锁");
+    expect(writeClipboard).toHaveBeenCalledTimes(2);
+    await expect(client.unlockWithPin(ONBOARDING.pin)).resolves.toEqual({ ok: true });
     await expect(client.getActiveHost()).resolves.toBe("example.com");
     expect(client.getSnapshot().activeHost).toBe("example.com");
     await expect(client.resetPin("654321")).resolves.toBe(true);

@@ -19,6 +19,7 @@
     "fmt:check": "oxfmt --check scripts && pnpm -r fmt:check",
     "test": "node scripts/check-node-version.mjs && node scripts/run-script-tests.mjs && pnpm -r test",
     "test:extension:browser": "node scripts/check-node-version.mjs && node scripts/test-extension-browser.mjs",
+    "test:clients:smoke": "node scripts/check-node-version.mjs && node scripts/test-dual-client.mjs",
     "preinstall": "node scripts/check-node-version.mjs",
     "prepare": "husky"
   },
