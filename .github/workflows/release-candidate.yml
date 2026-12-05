@@ -1,0 +1,224 @@
+name: Release candidate
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-candidate-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      ref: ${{ github.sha }}
+    steps:
+      - name: Checkout candidate ref
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Version candidate packages
+        run: pnpm exec changeset version
+
+      - name: Record candidate version
+        id: version
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Verify release candidate
+        run: |
+          pnpm check:workspace
+          pnpm check:actions
+          pnpm check:version
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+
+  extension:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout candidate ref
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+
+      - name: Setup Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Version candidate packages
+        run: pnpm exec changeset version
+
+      - name: Build Extension ZIP
+        run: pnpm --filter @stay-key/extension build
+
+      - name: Upload Extension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-extension-${{ needs.prepare.outputs.version }}
+          path: release/stay-key-${{ needs.prepare.outputs.version }}.zip
+          if-no-files-found: error
+
+  desktop-macos:
+    needs: prepare
+    runs-on: macos-latest
+    steps:
+      - name: Checkout candidate ref
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+
+      - name: Setup Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Version candidate packages
+        run: pnpm exec changeset version
+
+      - name: Import signing identity and store notarization credentials
+        env:
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          : "${MACOS_CERTIFICATE_BASE64:?Missing MACOS_CERTIFICATE_BASE64}"
+          : "${MACOS_CERTIFICATE_PASSWORD:?Missing MACOS_CERTIFICATE_PASSWORD}"
+          : "${APPLE_ID:?Missing APPLE_ID}"
+          : "${APPLE_APP_SPECIFIC_PASSWORD:?Missing APPLE_APP_SPECIFIC_PASSWORD}"
+          : "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}"
+          certificate="${RUNNER_TEMP}/stay-key-developer-id.p12"
+          keychain="${RUNNER_TEMP}/stay-key-release.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          printf '%s' "$MACOS_CERTIFICATE_BASE64" | openssl base64 -d -A > "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security list-keychain -d user -s "$keychain" login.keychain-db
+          xcrun notarytool store-credentials stay-key-release \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --keychain "$keychain"
+          echo "MACOS_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+
+      - name: Build signed and notarized Desktop artifacts
+        env:
+          STAY_KEY_RELEASE: "true"
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          MACOS_NOTARY_PROFILE: stay-key-release
+        run: pnpm --filter @stay-key/desktop make --platform darwin --arch universal
+
+      - name: Locate packaged macOS app
+        id: macos-app
+        run: |
+          set -euo pipefail
+          app_path="$(find apps/desktop/out -type d -name 'Stay Key.app' -print -quit)"
+          if [ -z "$app_path" ]; then
+            echo "Missing packaged Stay Key.app"
+            exit 1
+          fi
+          echo "app-path=$app_path" >> "$GITHUB_OUTPUT"
+
+      - name: Verify macOS signature, notarization, and version
+        uses: ./.github/actions/verify-macos-app
+        with:
+          app-path: ${{ steps.macos-app.outputs.app-path }}
+          expected-version: ${{ needs.prepare.outputs.version }}
+
+      - name: Verify and collect macOS artifacts
+        env:
+          STAY_KEY_RELEASE: "true"
+        run: |
+          node scripts/check-desktop-assets.mjs
+          node scripts/collect-desktop-artifacts.mjs darwin
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-desktop-macos-${{ needs.prepare.outputs.version }}
+          path: release/stay-key-desktop-macos-${{ needs.prepare.outputs.version }}.*
+          if-no-files-found: error
+
+  verify:
+    needs: [prepare, extension, desktop-macos]
+    runs-on: macos-latest
+    steps:
+      - name: Checkout candidate ref
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+
+      - name: Setup Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Download all candidate artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Verify complete candidate artifact set
+        run: node scripts/check-release-artifacts.mjs "${{ needs.prepare.outputs.version }}" --platforms darwin
+
+      - name: Mount downloaded DMG
+        id: dmg
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmg="release/stay-key-desktop-macos-${{ needs.prepare.outputs.version }}.dmg"
+          mount_point="$(mktemp -d "${RUNNER_TEMP}/stay-key-dmg.XXXXXX")"
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount_point"
+          app_path="$(find "$mount_point" -type d -name 'Stay Key.app' -print -quit)"
+          if [ -z "$app_path" ]; then
+            echo "Downloaded DMG does not contain Stay Key.app"
+            exit 1
+          fi
+          echo "app-path=$app_path" >> "$GITHUB_OUTPUT"
+          echo "mount-point=$mount_point" >> "$GITHUB_OUTPUT"
+
+      - name: Verify and launch app from downloaded DMG
+        uses: ./.github/actions/verify-macos-app
+        with:
+          app-path: ${{ steps.dmg.outputs.app-path }}
+          expected-version: ${{ needs.prepare.outputs.version }}
+          launch: "true"
+
+      - name: Extract downloaded ZIP
+        id: zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="release/stay-key-desktop-macos-${{ needs.prepare.outputs.version }}.zip"
+          extract_dir="$(mktemp -d "${RUNNER_TEMP}/stay-key-zip.XXXXXX")"
+          unzip -q "$archive" -d "$extract_dir"
+          app_path="$(find "$extract_dir" -type d -name 'Stay Key.app' -print -quit)"
+          if [ -z "$app_path" ]; then
+            echo "Downloaded ZIP does not contain Stay Key.app"
+            exit 1
+          fi
+          echo "app-path=$app_path" >> "$GITHUB_OUTPUT"
+
+      - name: Verify and launch app from downloaded ZIP
+        uses: ./.github/actions/verify-macos-app
+        with:
+          app-path: ${{ steps.zip.outputs.app-path }}
+          expected-version: ${{ needs.prepare.outputs.version }}
+          launch: "true"
+
+      - name: Detach downloaded DMG
+        if: always()
+        run: hdiutil detach "${{ steps.dmg.outputs.mount-point }}" || true

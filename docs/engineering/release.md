@@ -33,6 +33,14 @@ Use the subject `chore: version packages` only for that CI commit. When that com
 
 Keep `privatePackages.version` in `.changeset/config.json` set to `true`. With it off, changesets skips versioning the private packages.
 
+## Candidate verification
+
+`.github/workflows/release-candidate.yml` is a manual `workflow_dispatch` check for a branch or commit before publication. It applies pending changesets without committing them, runs the same repository checks, builds the Extension and signed/notarized macOS Desktop artifacts, and uses the shared macOS verification action to check `codesign`, `stapler`, Gatekeeper, and the packaged version. The final job downloads the Actions artifacts, validates the three-file Extension/macOS candidate set with `--platforms darwin`, mounts the DMG, extracts the ZIP, and launches the app from each final downloaded artifact with a disposable profile.
+
+The candidate workflow has read-only repository permissions and never creates a GitHub Release. It skips Windows and cannot satisfy the formal six-artifact release gate.
+
+GitHub exposes `workflow_dispatch` only after the workflow exists on the default branch. Land the candidate workflow and its guardrails on `main` without a pending changeset first, so the formal Release job skips publication, then dispatch the candidate workflow for the feature ref. Do not merge the pending release changeset until candidate verification passes.
+
 ## Chrome manifest version
 
 Chrome accepts one to four dot-separated integers in `version`, and each integer is from 0 through 65535. `apps/extension/manifest.config.ts` reads the root product version, stores it in `version_name`, and derives `version` through the shared `scripts/chrome-extension-version.mjs` helper:

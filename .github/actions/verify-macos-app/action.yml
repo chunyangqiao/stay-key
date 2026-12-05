@@ -1,0 +1,76 @@
+name: Verify macOS app
+description: Verify a packaged app's signature, notarization, version, and optional launch.
+
+inputs:
+  app-path:
+    description: Path to the packaged Stay Key.app directory.
+    required: true
+  expected-version:
+    description: Product version that must match the packaged app.
+    required: true
+  launch:
+    description: Launch the app with a disposable profile when set to true.
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    - name: Verify signature and notarization
+      shell: bash
+      env:
+        APP_PATH: ${{ inputs.app-path }}
+      run: |
+        set -euo pipefail
+        if [ ! -d "$APP_PATH" ]; then
+          echo "Missing packaged Stay Key.app: $APP_PATH"
+          exit 1
+        fi
+        codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+        xcrun stapler validate "$APP_PATH"
+        spctl --assess --type execute --verbose=2 "$APP_PATH"
+
+    - name: Verify packaged version
+      shell: bash
+      env:
+        APP_PATH: ${{ inputs.app-path }}
+        EXPECTED_VERSION: ${{ inputs.expected-version }}
+      run: |
+        set -euo pipefail
+        actual="$(node scripts/read-packaged-app-version.mjs "$APP_PATH")"
+        if [ "$actual" != "$EXPECTED_VERSION" ]; then
+          echo "Packaged Desktop version $actual does not match product version $EXPECTED_VERSION."
+          exit 1
+        fi
+
+    - name: Launch with a disposable profile
+      if: ${{ inputs.launch == 'true' }}
+      shell: bash
+      env:
+        APP_PATH: ${{ inputs.app-path }}
+      run: |
+        set -euo pipefail
+        profile="$(mktemp -d "${RUNNER_TEMP}/stay-key-macos-smoke.XXXXXX")"
+        log="${RUNNER_TEMP}/stay-key-macos-smoke.log"
+        "$APP_PATH/Contents/MacOS/stay-key" --disable-gpu "--user-data-dir=$profile" >"$log" 2>&1 &
+        pid=$!
+        cleanup() {
+          if kill -0 "$pid" 2>/dev/null; then
+            kill -9 "$pid" 2>/dev/null || true
+            wait "$pid" || true
+          fi
+          rm -r "$profile"
+        }
+        trap cleanup EXIT
+        sleep 15
+        if ! kill -0 "$pid" 2>/dev/null; then
+          cat "$log"
+          echo "Packaged Stay Key exited during smoke verification."
+          exit 1
+        fi
+        process_state="$(ps -p "$pid" -o stat= 2>/dev/null || true)"
+        if [[ "$process_state" == Z* ]]; then
+          cat "$log"
+          echo "Packaged Stay Key exited during smoke verification."
+          exit 1
+        fi

@@ -1,20 +1,42 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 
-function expectedReleaseArtifacts(version) {
-  return [
-    `stay-key-${version}.zip`,
-    `stay-key-desktop-macos-${version}.dmg`,
-    `stay-key-desktop-macos-${version}.zip`,
-    `stay-key-desktop-windows-x64-${version}.exe`,
-    `stay-key-desktop-windows-x64-${version}.nupkg`,
-    `stay-key-desktop-windows-x64-${version}-RELEASES`,
-  ];
+const SUPPORTED_PLATFORMS = new Set(["darwin", "win32"]);
+
+function expectedReleaseArtifacts(version, platforms) {
+  const artifacts = [`stay-key-${version}.zip`];
+  if (platforms.includes("darwin")) {
+    artifacts.push(
+      `stay-key-desktop-macos-${version}.dmg`,
+      `stay-key-desktop-macos-${version}.zip`,
+    );
+  }
+  if (platforms.includes("win32")) {
+    artifacts.push(
+      `stay-key-desktop-windows-x64-${version}.exe`,
+      `stay-key-desktop-windows-x64-${version}.nupkg`,
+      `stay-key-desktop-windows-x64-${version}-RELEASES`,
+    );
+  }
+  return artifacts;
 }
 
-export async function checkReleaseArtifacts({ releaseDir, version }) {
-  const expected = expectedReleaseArtifacts(version);
+export async function checkReleaseArtifacts({
+  releaseDir,
+  version,
+  platforms = ["darwin", "win32"],
+}) {
+  if (
+    !Array.isArray(platforms) ||
+    platforms.length === 0 ||
+    platforms.some((platform) => !SUPPORTED_PLATFORMS.has(platform))
+  ) {
+    const value = Array.isArray(platforms) ? platforms.join(", ") : String(platforms);
+    throw new Error(`Unsupported release artifact platforms: ${value}`);
+  }
+  const expected = expectedReleaseArtifacts(version, platforms);
   const entries = await readdir(releaseDir, { withFileTypes: true });
   const files = entries.filter((entry) => entry.isFile()).map((entry) => entry.name);
   const actual = new Set(files);
@@ -46,10 +68,19 @@ export async function checkReleaseArtifacts({ releaseDir, version }) {
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const packageJson = JSON.parse(await readFile(path.join(rootDir, "package.json"), "utf8"));
-  const version = process.argv[2] ?? packageJson.version;
+  const { values, positionals } = parseArgs({
+    options: {
+      platforms: { type: "string" },
+    },
+    allowPositionals: true,
+  });
+  const version = positionals[0] ?? packageJson.version;
+  const platforms = values.platforms?.split(",");
   const artifacts = await checkReleaseArtifacts({
     releaseDir: path.join(rootDir, "release"),
     version,
+    platforms,
   });
-  console.log(`Verified ${artifacts.length} release artifacts for ${version}.`);
+  const kind = platforms ? "candidate" : "release";
+  console.log(`Verified ${artifacts.length} ${kind} artifacts for ${version}.`);
 }
