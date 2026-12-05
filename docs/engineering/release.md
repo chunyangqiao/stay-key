@@ -16,18 +16,15 @@ A release runs when a changeset markdown file other than `README.md` sits direct
 
 ## What CI publishes
 
-The workflow checks out the branch tip, runs `changeset version`, verifies the candidate, and commits the version bump as `chore: version packages`. It then builds the Extension and both Desktop targets in parallel. The publish job runs only after every build succeeds, validates the complete artifact set, and creates GitHub Release `v<version>` with all files. The release notes are the new `CHANGELOG.md` section.
+The workflow checks out the branch tip, runs `changeset version`, verifies the candidate, and commits the version bump as `chore: version packages`. It then builds the Extension and macOS Desktop target in parallel. The publish job runs only after every build succeeds, validates the complete artifact set, and creates GitHub Release `v<version>` with all files. The release notes are the new `CHANGELOG.md` section.
 
 `release/` stays untracked. A complete release contains:
 
 - `stay-key-<version>.zip`
 - `stay-key-desktop-macos-<version>.dmg`
 - `stay-key-desktop-macos-<version>.zip`
-- `stay-key-desktop-windows-x64-<version>.exe`
-- `stay-key-desktop-windows-x64-<version>.nupkg`
-- `stay-key-desktop-windows-x64-<version>-RELEASES`
 
-`pnpm check:release` verifies that exact set and rejects missing, empty, stale, or mixed-version files. Before upload, the macOS job verifies the app signature and notarization staple with `codesign`, `stapler`, and `spctl`. The Windows job verifies both the installer and application executable with `Get-AuthenticodeSignature`, silently installs the Squirrel package on the clean runner, verifies the installed executable, and launches it with a disposable profile. `pnpm check:actions` statically validates the workflow files in CI.
+`pnpm check:release` verifies that exact set and rejects missing, empty, stale, mixed-version, or unexpected Windows files. Before upload, the macOS job verifies the app signature and notarization staple with `codesign`, `stapler`, and `spctl`. Windows x64 artifacts are deferred to a follow-up issue and are not built or published by the formal Release workflow. `pnpm check:actions` statically validates the workflow files in CI.
 
 Use the subject `chore: version packages` only for that CI commit. When that commit is already on the branch and its Release is missing, the workflow builds and publishes that version instead of bumping again.
 
@@ -37,7 +34,7 @@ Keep `privatePackages.version` in `.changeset/config.json` set to `true`. With i
 
 `.github/workflows/release-candidate.yml` is a manual `workflow_dispatch` check for a branch or commit before publication. It applies pending changesets without committing them, runs the same repository checks, builds the Extension and signed/notarized macOS Desktop artifacts, and uses the shared macOS verification action to check `codesign`, `stapler`, Gatekeeper, and the packaged version. The final job downloads the Actions artifacts, validates the three-file Extension/macOS candidate set with `--platforms darwin`, mounts the DMG, extracts the ZIP, and launches the app from each final downloaded artifact with a disposable profile.
 
-The candidate workflow has read-only repository permissions and never creates a GitHub Release. It skips Windows and cannot satisfy the formal six-artifact release gate.
+The candidate workflow has read-only repository permissions and never creates a GitHub Release. It validates the same three-artifact Extension/macOS set required by the formal release.
 
 GitHub exposes `workflow_dispatch` only after the workflow exists on the default branch. Land the candidate workflow and its guardrails on `main` without a pending changeset first, so the formal Release job skips publication, then dispatch the candidate workflow for the feature ref. Do not merge the pending release changeset until candidate verification passes.
 
@@ -52,6 +49,6 @@ The Extension build verifies the emitted manifest against the root version. The 
 
 ## Desktop version and signing
 
-`apps/desktop/forge.config.ts` passes the root product version to Electron Packager as `appVersion`, which becomes the packaged app version and `app.getVersion()` result. Local `pnpm --filter @stay-key/desktop make` builds are unsigned and mark the app, DMG/ZIP, and Squirrel installer as `Stay Key (Unsigned)`; the Windows Squirrel package uses `stay-key-unsigned`. The release collector requires `STAY_KEY_RELEASE=true` and rejects any `(Unsigned)` output, so local builds cannot enter the formal artifact set.
+`apps/desktop/forge.config.ts` passes the root product version to Electron Packager as `appVersion`, which becomes the packaged app version and `app.getVersion()` result. Local `pnpm --filter @stay-key/desktop make` builds are unsigned and mark the app and DMG/ZIP as `Stay Key (Unsigned)`; the retained Windows Squirrel maker uses `stay-key-unsigned` for local Windows builds. The release collector requires `STAY_KEY_RELEASE=true` and rejects any `(Unsigned)` output, so local builds cannot enter the formal artifact set.
 
-Formal Release jobs set `STAY_KEY_RELEASE=true`. On macOS, Forge requires `MACOS_SIGNING_IDENTITY` and `MACOS_NOTARY_PROFILE`; the workflow imports `MACOS_CERTIFICATE_BASE64` with `MACOS_CERTIFICATE_PASSWORD`, creates a temporary keychain, and stores notarization credentials from `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. On Windows, Forge requires `WINDOWS_CERTIFICATE_FILE` and `WINDOWS_CERTIFICATE_PASSWORD`; the workflow decodes `WINDOWS_CERTIFICATE_BASE64` into a temporary PFX file. Missing credentials fail the build before publication.
+Formal Release jobs set `STAY_KEY_RELEASE=true`. On macOS, Forge requires `MACOS_SIGNING_IDENTITY` and `MACOS_NOTARY_PROFILE`; the workflow imports `MACOS_CERTIFICATE_BASE64` with `MACOS_CERTIFICATE_PASSWORD`, creates a temporary keychain, and stores notarization credentials from `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. Missing credentials fail the build before publication. Windows signing configuration remains available for future or local Windows packaging, but the formal Release workflow does not request Windows certificates or run a Windows job.

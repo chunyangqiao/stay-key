@@ -214,60 +214,8 @@ jobs:
           path: release/stay-key-desktop-macos-${{ needs.prepare.outputs.version }}.*
           if-no-files-found: error
 
-  desktop-windows:
-    needs: prepare
-    if: needs.prepare.outputs.release == 'true'
-    runs-on: windows-latest
-    steps:
-      - name: Checkout release ref
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.ref }}
-
-      - name: Setup Node and pnpm
-        uses: ./.github/actions/setup-node-pnpm
-
-      - name: Decode signing certificate
-        env:
-          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
-        shell: pwsh
-        run: |
-          if (-not $env:WINDOWS_CERTIFICATE_BASE64) {
-            throw "Missing WINDOWS_CERTIFICATE_BASE64"
-          }
-          $certificate = Join-Path $env:RUNNER_TEMP "stay-key-windows.pfx"
-          [System.IO.File]::WriteAllBytes(
-            $certificate,
-            [System.Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_BASE64)
-          )
-          "WINDOWS_CERTIFICATE_FILE=$certificate" | Out-File -FilePath $env:GITHUB_ENV -Append
-
-      - name: Build signed Desktop artifacts
-        env:
-          STAY_KEY_RELEASE: "true"
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-        run: pnpm --filter @stay-key/desktop make --platform win32 --arch x64
-
-      - name: Verify Windows signatures and clean installation
-        uses: ./.github/actions/verify-windows-release
-        timeout-minutes: 5
-
-      - name: Verify and collect Windows artifacts
-        env:
-          STAY_KEY_RELEASE: "true"
-        run: |
-          node scripts/check-desktop-assets.mjs
-          node scripts/collect-desktop-artifacts.mjs win32
-
-      - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: desktop-windows-${{ needs.prepare.outputs.version }}
-          path: release/stay-key-desktop-windows-x64-${{ needs.prepare.outputs.version }}*
-          if-no-files-found: error
-
   publish:
-    needs: [prepare, extension, desktop-macos, desktop-windows]
+    needs: [prepare, extension, desktop-macos]
     if: needs.prepare.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
