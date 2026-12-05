@@ -11,9 +11,6 @@ const ARTIFACTS = [
   `stay-key-${VERSION}.zip`,
   `stay-key-desktop-macos-${VERSION}.dmg`,
   `stay-key-desktop-macos-${VERSION}.zip`,
-  `stay-key-desktop-windows-x64-${VERSION}.exe`,
-  `stay-key-desktop-windows-x64-${VERSION}.nupkg`,
-  `stay-key-desktop-windows-x64-${VERSION}-RELEASES`,
 ];
 
 async function createReleaseDir(names) {
@@ -25,7 +22,7 @@ async function createReleaseDir(names) {
   return releaseDir;
 }
 
-test("accepts a complete dual-client release with one product version", async () => {
+test("accepts a complete macOS-only dual-client release with one product version", async () => {
   const releaseDir = await createReleaseDir(ARTIFACTS);
   try {
     assert.deepEqual(await checkReleaseArtifacts({ releaseDir, version: VERSION }), ARTIFACTS);
@@ -47,6 +44,21 @@ test("rejects stale or mixed-version release artifacts", async () => {
   const releaseDir = await createReleaseDir([...ARTIFACTS, "stay-key-1.2.2.zip"]);
   try {
     await assert.rejects(checkReleaseArtifacts({ releaseDir, version: VERSION }), /1\.2\.2/);
+  } finally {
+    await rm(releaseDir, { recursive: true, force: true });
+  }
+});
+
+test("rejects Windows artifacts in the default formal release", async () => {
+  const releaseDir = await createReleaseDir([
+    ...ARTIFACTS,
+    `stay-key-desktop-windows-x64-${VERSION}.exe`,
+  ]);
+  try {
+    await assert.rejects(
+      checkReleaseArtifacts({ releaseDir, version: VERSION }),
+      /Unexpected release artifacts/,
+    );
   } finally {
     await rm(releaseDir, { recursive: true, force: true });
   }

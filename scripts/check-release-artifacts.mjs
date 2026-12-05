@@ -23,11 +23,7 @@ function expectedReleaseArtifacts(version, platforms) {
   return artifacts;
 }
 
-export async function checkReleaseArtifacts({
-  releaseDir,
-  version,
-  platforms = ["darwin", "win32"],
-}) {
+export async function checkReleaseArtifacts({ releaseDir, version, platforms = ["darwin"] }) {
   if (
     !Array.isArray(platforms) ||
     platforms.length === 0 ||

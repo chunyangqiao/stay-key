@@ -55,11 +55,13 @@ test("candidate verifies and launches apps from the downloaded DMG and ZIP", () 
   assert.match(verifyJob, /if: always\(\)/);
 });
 
-test("formal release keeps the complete six-artifact gate and publication step", () => {
+test("formal release keeps the three-artifact macOS gate and publication step", () => {
   assert.match(
     release,
     /check-release-artifacts\.mjs "\$\{\{ needs\.prepare\.outputs\.version \}\}"/,
   );
   assert.doesNotMatch(release, /--platforms/);
+  assert.doesNotMatch(release, /desktop-windows|windows-latest|WINDOWS_CERTIFICATE/);
+  assert.match(release, /needs: \[prepare, extension, desktop-macos\]/);
   assert.match(release, /gh release create/);
 });
