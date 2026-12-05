@@ -353,10 +353,6 @@ export function createVaultService(storage: VaultStorage, now: () => number = Da
       return next;
     },
 
-    async readRecoveryQuestion(): Promise<string | undefined> {
-      return (await storage.read())?.recoveryQuestion;
-    },
-
     /** Returns undefined, leaving the stored vault unchanged, when `stillCurrent` turns false. */
     async saveVaultPayload(
       dek: CryptoKey,

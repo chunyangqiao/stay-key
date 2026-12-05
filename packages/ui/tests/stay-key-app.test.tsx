@@ -223,6 +223,7 @@ it("saves an entry through the injected client", async () => {
   expect(client.saveEntries).toHaveBeenCalledWith(
     [expect.objectContaining({ host: "example.com", username: "alice", password: "secret" })],
     expect.any(String),
+    [],
   );
 });
 
@@ -447,6 +448,7 @@ it("labels the entry submit action as a retry while a sync conflict is unresolve
   expect(client.saveEntries).toHaveBeenCalledWith(
     [expect.objectContaining({ host: "example.com", username: "alice", password: "secret" })],
     expect.any(String),
+    [],
   );
 });
 

@@ -1,12 +1,15 @@
-import { parseEntryFile, planImport, type EntryFileIssue, type ImportPlan } from "@stay-key/core";
+import { parseEntryFile, planImport } from "@stay-key/core";
 import * as React from "react";
 import { toast } from "sonner";
 
 import { ConfirmDialog } from "../components/confirm-dialog";
 import { SectionLabel } from "../components/screen";
+import { getErrorMessage } from "../error-message";
 import { useReadOnly } from "../hooks/use-read-only";
 import { useStayKeyClient, useStayKeyState } from "../state";
 import { SettingsActionRow, SettingsGroup } from "./settings-shell";
+
+import type { EntryFileIssue, ImportPlan, VaultEntry } from "@stay-key/core";
 
 function isCancelled(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
@@ -14,7 +17,7 @@ function isCancelled(error: unknown): boolean {
 
 type DialogState =
   | { kind: "export"; sessionId: string }
-  | { kind: "import"; plan: ImportPlan; sessionId: string };
+  | { kind: "import"; plan: ImportPlan; sessionId: string; baseEntries: VaultEntry[] };
 
 const EXPORT_WARNING = "导出的文件包含明文密码。保存之后，锁定保险库不会加密这份文件。";
 
@@ -90,7 +93,7 @@ export function SettingsEntryFileSection() {
           toast.message(importNoNewMessage(plan.skipped));
           return;
         }
-        setDialog({ kind: "import", plan, sessionId });
+        setDialog({ kind: "import", plan, sessionId, baseEntries: snapshot.entries });
       } catch (error) {
         if (!isCancelled(error)) {
           toast.message("读取条目文件失败");
@@ -123,17 +126,17 @@ export function SettingsEntryFileSection() {
     if (dialog?.kind !== "import") {
       return;
     }
-    const { plan, sessionId } = dialog;
+    const { plan, sessionId, baseEntries } = dialog;
     await withBusy(async () => {
       try {
-        if (!(await client.saveEntries(plan.entries, sessionId))) {
+        if (!(await client.saveEntries(plan.entries, sessionId, baseEntries))) {
           setDialog(undefined);
           return;
         }
         toast.message(importSuccessMessage(plan));
         setDialog(undefined);
-      } catch {
-        toast.message("保存失败");
+      } catch (error) {
+        toast.message(getErrorMessage(error, "保存失败"));
         setDialog(undefined);
       }
     });

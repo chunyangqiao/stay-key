@@ -3,6 +3,7 @@ export * from "./constants";
 export * from "./crypto";
 export {
   addEntry,
+  assertCurrentEntries,
   deleteEntry,
   parseEntryDraft,
   parseTags,

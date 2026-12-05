@@ -63,6 +63,10 @@ export function stageAppPath(path: string): void {
   stagedAppPath = path;
 }
 
+export function stageDefaultAppPath(path: string): void {
+  stagedAppPath ??= path;
+}
+
 export function clearStagedAppPath(): void {
   stagedAppPath = undefined;
 }

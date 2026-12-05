@@ -1,7 +1,7 @@
 import { SYNC_PROTOCOL_VERSION } from "@stay-key/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { connectClient, installRuntime, pairedClient } from "./chrome-runtime";
+import { connectClient, createLocalVault, installRuntime, pairedClient } from "./chrome-runtime";
 import {
   encryptedEnvelope,
   remoteUpdate,
@@ -153,8 +153,7 @@ it("clears the Desktop pairing, cached vault and unlock session on reconnect aft
 
 it("clears a revoked connection without deleting a vault that has not migrated", async () => {
   const { local } = installRuntime();
-  const { createVault } = await import("../src/shared/vault/vault");
-  await createVault({
+  await createLocalVault({
     pin: "123456",
     recoveryQuestion: "First pet",
     recoveryAnswer: "Mochi the cat",
@@ -416,8 +415,7 @@ it("clears an offline cache after reconnecting to a reset Desktop and after work
 
 it("does not automatically resubmit a pending migration after a vault reset", async () => {
   const runtime = installRuntime();
-  const { createVault } = await import("../src/shared/vault/vault");
-  await createVault({
+  await createLocalVault({
     pin: "123456",
     recoveryQuestion: "First pet",
     recoveryAnswer: "Mochi the cat",
@@ -515,8 +513,7 @@ it("applies a same-key remote update to the unlocked session without locking it"
 
 it("keeps a legacy vault awaiting migration instead of overwriting it with the Desktop cache", async () => {
   installRuntime();
-  const { createVault } = await import("../src/shared/vault/vault");
-  await createVault({
+  await createLocalVault({
     pin: "123456",
     recoveryQuestion: "First pet",
     recoveryAnswer: "Mochi the cat",

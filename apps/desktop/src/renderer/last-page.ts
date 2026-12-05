@@ -1,4 +1,4 @@
-import { stageAppPath } from "@stay-key/ui/paths";
+import { stageDefaultAppPath } from "@stay-key/ui/paths";
 
 import type { StayKeyBridge } from "@/shared/client-messages";
 import type { StayKeyClient } from "@stay-key/ui/client";
@@ -40,7 +40,7 @@ export function createLastPagePreference(bridge: StayKeyBridge): LastPagePrefere
       return client.subscribe(() => {
         const unlocked = client.getSnapshot().unlocked;
         if (unlocked && !wasUnlocked && saved !== undefined) {
-          stageAppPath(saved);
+          stageDefaultAppPath(saved);
         }
         wasUnlocked = unlocked;
       });

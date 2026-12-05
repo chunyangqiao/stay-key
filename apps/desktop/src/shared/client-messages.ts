@@ -24,6 +24,7 @@ export type ClientRequest =
       type: "save-entries";
       entries: Parameters<StayKeyClient["saveEntries"]>[0];
       sessionId: string;
+      baseEntries?: Parameters<StayKeyClient["saveEntries"]>[2];
     }
   | { type: "update-settings"; partial: Parameters<StayKeyClient["updateSettings"]>[0] }
   | { type: "reset-pin"; pin: string }

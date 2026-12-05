@@ -150,7 +150,11 @@ export type StayKeyClient = {
   touchActivity(): Promise<boolean>;
   checkIdleLock(): Promise<boolean>;
   watchActivity(listener: () => void): () => void;
-  saveEntries(entries: VaultEntry[], sessionId: string): Promise<boolean>;
+  saveEntries(
+    entries: VaultEntry[],
+    sessionId: string,
+    baseEntries?: VaultEntry[],
+  ): Promise<boolean>;
   updateSettings(partial: Partial<VaultSettings>): Promise<boolean>;
   resetPin(pin: string): Promise<boolean>;
   resetVault?(sessionId: string): Promise<boolean>;

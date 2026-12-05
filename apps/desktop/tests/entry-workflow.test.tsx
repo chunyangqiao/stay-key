@@ -154,11 +154,19 @@ it("拒绝无效的条目文件，并在确认后合并有效文件而不覆盖�
   expect(await screen.findByText(/将新增 1 条条目，跳过 1 条/)).toBeTruthy();
   expect(client.getSnapshot().entries).toEqual([entry, untouched]);
 
+  const synced = { ...entry, id: "synced", host: "synced.example" };
+  await host.handle({ type: "save-entries", entries: [entry, untouched, synced], sessionId });
   fireEvent.click(screen.getByRole("button", { name: "导入" }));
+  expect(await screen.findByText("保险库条目已更新，请重新操作。")).toBeTruthy();
+  expect(client.getSnapshot().entries).toEqual([entry, untouched, synced]);
+
+  fireEvent.click(importButton);
+  fireEvent.click(await screen.findByRole("button", { name: "导入" }));
   expect(await screen.findByText("已新增 1 条，跳过 1 条。")).toBeTruthy();
   expect(client.getSnapshot().entries).toEqual([
     entry,
     untouched,
+    synced,
     expect.objectContaining({ ...duplicate, password: "different" }),
   ]);
 });

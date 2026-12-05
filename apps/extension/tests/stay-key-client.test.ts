@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
+import { createLocalVault } from "./chrome-runtime";
 import { startTestService, stopTestServices } from "./desktop-service-harness";
 import { createWebLocksStub } from "./web-locks-stub";
 
@@ -92,8 +93,7 @@ function installRuntime({
 }
 
 async function seedLegacyVault(): Promise<void> {
-  const { createVault } = await import("../src/shared/vault/vault");
-  await createVault(ONBOARDING);
+  await createLocalVault(ONBOARDING);
 }
 
 afterEach(async () => {
@@ -127,7 +127,8 @@ it("unlocks and locks a legacy local vault without exposing key material", async
       unlocked: false,
       sync: { status: "local-only" },
     });
-    await client.unlockWithPin("123456");
+    await expect(client.createVault({ ...ONBOARDING, pin: "654321" })).rejects.toThrow("Desktop");
+    await expect(client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
     expect(client.getSnapshot()).toMatchObject({ hasVault: true, unlocked: true });
     expect(JSON.stringify(client.getSnapshot())).not.toContain("wrappedDek");
     await client.lock();
