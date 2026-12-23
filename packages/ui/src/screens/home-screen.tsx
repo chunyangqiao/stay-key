@@ -1,12 +1,4 @@
-import {
-  addEntry,
-  deleteEntry,
-  parseEntryDraft,
-  parseTags,
-  updateEntry,
-  type EntryDraft,
-  type VaultEntry,
-} from "@stay-key/core";
+import { addEntry, deleteEntry, parseEntryDraft, parseTags, updateEntry } from "@stay-key/core";
 import {
   ArrowLeft,
   ChevronRight,
@@ -47,6 +39,8 @@ import { useReadOnly } from "../hooks/use-read-only";
 import { panelPaths } from "../paths";
 import { useStayKeyClient, useStayKeyState } from "../state";
 import { cn } from "../utils";
+
+import type { EntryDraft, VaultEntry } from "@stay-key/core";
 
 type EditorMode = { kind: "closed" } | { kind: "create" } | { kind: "edit"; entry: VaultEntry };
 
@@ -104,7 +98,7 @@ function siteLetter(host: string): string {
 export function HomeScreen() {
   const navigate = useNavigate();
   const client = useStayKeyClient();
-  const { entries, activeHost, settings, sync } = useStayKeyState();
+  const { entries, activeHost, settings, sync, appInfo } = useStayKeyState();
   const readOnly = useReadOnly();
 
   const [query, setQuery] = React.useState("");
@@ -115,10 +109,22 @@ export function HomeScreen() {
   const [showPassword, setShowPassword] = React.useState(false);
   const [listSegment, setListSegment] = React.useState<ListSegment>("all");
   const [expandedHostKey, setExpandedHostKey] = React.useState<string | undefined>();
+  const [editorBaseEntries, setEditorBaseEntries] = React.useState<VaultEntry[]>([]);
+  const conflictRef = React.useRef(false);
 
   React.useEffect(() => {
-    void client.getActiveHost();
-  }, [client]);
+    const conflicted = sync.conflict !== undefined;
+    if (conflictRef.current && !conflicted) {
+      setEditorBaseEntries(entries);
+    }
+    conflictRef.current = conflicted;
+  }, [sync.conflict, entries]);
+
+  React.useEffect(() => {
+    if (appInfo.supportsCurrentSite) {
+      void client.getActiveHost();
+    }
+  }, [client, appInfo.supportsCurrentSite]);
 
   const hasCurrentSite = Boolean(activeHost);
   const searched = React.useMemo(() => searchEntries(entries, query), [entries, query]);
@@ -143,7 +149,8 @@ export function HomeScreen() {
   }, [searched, listSegment, activeHost]);
   const clipboardClearMs = settings.clipboardClearMs;
   const listMaskEnabled = settings.listMaskEnabled;
-  const currentSiteSegmentEnabled = settings.currentSiteSegmentEnabled;
+  const currentSiteSegmentEnabled =
+    appInfo.supportsCurrentSite && settings.currentSiteSegmentEnabled;
 
   React.useEffect(() => {
     if (!currentSiteSegmentEnabled && listSegment === "current") {
@@ -166,11 +173,12 @@ export function HomeScreen() {
   }, [visibleGroups, expandedHostKey]);
 
   const openCreate = (prefillHost?: string) => {
+    setEditorBaseEntries(entries);
     setDraft({ ...emptyDraft(), host: prefillHost ?? "" });
     setError(undefined);
     setShowPassword(false);
     setEditor({ kind: "create" });
-    if (!prefillHost) {
+    if (!prefillHost && appInfo.supportsCurrentSite) {
       void (async () => {
         const host = await client.getActiveHost();
         if (!host) {
@@ -182,6 +190,7 @@ export function HomeScreen() {
   };
 
   const openEdit = (entry: VaultEntry) => {
+    setEditorBaseEntries(entries);
     setDraft({
       host: entry.host,
       username: entry.username,
@@ -199,9 +208,12 @@ export function HomeScreen() {
     setShowPassword(false);
   };
 
-  const persist = async (nextEntries: VaultEntry[]) => {
+  const persist = async (nextEntries: VaultEntry[], baseEntries: VaultEntry[]) => {
     const sessionId = client.getSnapshot().sessionId;
-    if (sessionId === undefined || !(await client.saveEntries(nextEntries, sessionId, entries))) {
+    if (
+      sessionId === undefined ||
+      !(await client.saveEntries(nextEntries, sessionId, baseEntries))
+    ) {
       throw new Error("会话未解锁");
     }
   };
@@ -225,7 +237,7 @@ export function HomeScreen() {
         editor.kind === "edit"
           ? updateEntry(entries, editor.entry.id, fields, updatedAt)
           : addEntry(entries, fields, updatedAt);
-      await persist(nextEntries);
+      await persist(nextEntries, sync.conflict === undefined ? editorBaseEntries : entries);
       toast.message(editor.kind === "edit" ? "已更新" : "已保存");
       closeEditor();
     } catch (caught) {
@@ -242,7 +254,10 @@ export function HomeScreen() {
     setSaving(true);
     setError(undefined);
     try {
-      await persist(deleteEntry(entries, editor.entry.id));
+      await persist(
+        deleteEntry(entries, editor.entry.id),
+        sync.conflict === undefined ? editorBaseEntries : entries,
+      );
       toast.message("已删除");
       closeEditor();
     } catch (caught) {
@@ -265,9 +280,9 @@ export function HomeScreen() {
     const isEdit = editor.kind === "edit";
     const parsedTags = parseTags(draft.tags);
     const fieldClass =
-      "flex min-h-14 items-center gap-3 rounded-xl border border-border bg-background px-3 py-2";
+      "flex min-h-14 items-center gap-3 rounded-xl border border-input bg-background px-3 py-2";
     const fieldInputClass =
-      "h-auto w-full border-0 bg-transparent p-0 text-sm text-foreground shadow-none outline-none focus-visible:ring-0";
+      "h-auto w-full border-0 bg-transparent p-0 text-base text-foreground focus-visible:outline-2 focus-visible:outline-offset-[-1px] focus-visible:outline-ring min-[48rem]:text-sm";
 
     return (
       <Screen>
@@ -282,7 +297,7 @@ export function HomeScreen() {
           >
             <ArrowLeft />
           </Button>
-          <h1 className="pointer-events-none absolute inset-x-0 text-center text-row font-semibold tracking-[-0.01em] text-foreground">
+          <h1 className="pointer-events-none absolute inset-x-0 text-center text-base font-normal tracking-[-0.01em] text-foreground">
             {isEdit ? "编辑条目" : "保存密码"}
           </h1>
         </header>
@@ -290,14 +305,18 @@ export function HomeScreen() {
         <ScreenBody className="px-4 pt-5 pb-10">
           <div className="flex flex-col items-center text-center">
             <div
-              className="relative grid size-14 place-items-center rounded-full bg-primary text-primary-foreground"
+              className="relative grid size-14 place-items-center rounded-full bg-foreground text-background"
               aria-hidden
             >
               <KeyRound className="size-6" strokeWidth={2} />
-              <span className="absolute inset-0 m-auto h-0.5 w-8 -rotate-45 rounded-full bg-primary-foreground" />
+              <span className="absolute inset-0 m-auto h-0.5 w-8 -rotate-45 rounded-full bg-background" />
             </div>
-            <h2 className="mt-3 text-section font-semibold text-foreground">
-              {isEdit ? "编辑本机已保存账号" : "保存当前站点账号？"}
+            <h2 className="mt-3 text-base font-normal text-foreground">
+              {isEdit
+                ? "编辑本机已保存账号"
+                : appInfo.supportsCurrentSite
+                  ? "保存当前站点账号？"
+                  : "保存账号？"}
             </h2>
             <p className="mt-1 text-meta text-muted-foreground">仅加密保存在本机</p>
           </div>
@@ -390,7 +409,7 @@ export function HomeScreen() {
                 />
               </div>
               {parsedTags[0] ? (
-                <Badge variant="default" className="max-w-[5.5rem] shrink-0 truncate rounded-md">
+                <Badge variant="default" className="max-w-[5.5rem] shrink-0 truncate">
                   {parsedTags[0]}
                 </Badge>
               ) : null}
@@ -398,7 +417,7 @@ export function HomeScreen() {
 
             <p className="min-h-5 text-micro text-destructive">{error}</p>
 
-            <Button type="submit" className="mt-1 w-full" disabled={saving}>
+            <Button type="submit" className="mt-1 w-full" disabled={saving || sync.readOnly}>
               {saving ? "保存中…" : sync.conflict === undefined ? "保存" : "重试"}
             </Button>
             <Button
@@ -416,7 +435,7 @@ export function HomeScreen() {
                 type="button"
                 variant="ghost"
                 className="mt-2 w-full text-destructive hover:text-destructive"
-                disabled={saving}
+                disabled={saving || sync.readOnly}
                 onClick={() => void onDelete()}
               >
                 删除
@@ -471,7 +490,11 @@ export function HomeScreen() {
           />
         </div>
 
-        <div className="flex gap-2" role="radiogroup" aria-label="列表筛选">
+        <div
+          className="flex gap-1 rounded-lg bg-secondary p-1"
+          role="radiogroup"
+          aria-label="列表筛选"
+        >
           {(
             [
               { id: "all" as const, label: "全部", count: segmentCounts.all, disabled: false },
@@ -485,7 +508,16 @@ export function HomeScreen() {
                     },
                   ]
                 : []),
-              { id: "other" as const, label: "其他", count: segmentCounts.other, disabled: false },
+              ...(hasCurrentSite
+                ? [
+                    {
+                      id: "other" as const,
+                      label: "其他",
+                      count: segmentCounts.other,
+                      disabled: false,
+                    },
+                  ]
+                : []),
             ] as const
           ).map((segment) => {
             const selected = listSegment === segment.id;
@@ -500,10 +532,10 @@ export function HomeScreen() {
                 className={cn(
                   "inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1 rounded-full px-2.5 text-xs font-medium transition-colors",
                   "focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring",
-                  segment.disabled && "cursor-not-allowed opacity-40",
+                  segment.disabled && "cursor-not-allowed opacity-50",
                   selected
-                    ? "bg-primary text-primary-foreground"
-                    : "border border-border bg-background text-muted-foreground hover:text-foreground",
+                    ? "bg-segment-thumb text-foreground"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 <span className="truncate">{segment.label}</span>
@@ -544,7 +576,7 @@ export function HomeScreen() {
                     }
                   >
                     <span
-                      className="grid size-10 shrink-0 place-items-center rounded-full bg-muted text-sm font-semibold text-foreground"
+                      className="grid size-10 shrink-0 place-items-center rounded-full bg-muted text-sm font-medium text-foreground"
                       aria-hidden
                     >
                       {siteLetter(group.host)}
@@ -555,7 +587,7 @@ export function HomeScreen() {
                       </span>
                       <span className="mt-0.5 flex min-w-0 items-center gap-1.5">
                         <span className="shrink-0 text-meta text-muted-foreground">
-                          {group.entries.length} 个账号
+                          {group.entries.length} 个条目
                         </span>
                         <EntryTags tags={group.tags} />
                       </span>
@@ -574,7 +606,7 @@ export function HomeScreen() {
                       {group.entries.map((entry) => (
                         <li
                           key={entry.id}
-                          className="rounded-xl border border-border bg-card px-3 py-2.5 shadow-sm"
+                          className="rounded-xl border border-foreground/10 bg-card px-3 py-2.5"
                         >
                           <div className="flex min-w-0 items-center gap-1.5">
                             <p className="min-w-0 truncate text-row font-medium text-foreground">
@@ -585,7 +617,7 @@ export function HomeScreen() {
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-meta">
                             <button
                               type="button"
-                              className="text-primary hover:underline"
+                              className="text-primary-ink hover:underline"
                               onClick={() => void onCopy("账号", entry.username)}
                             >
                               复制账号
@@ -595,7 +627,7 @@ export function HomeScreen() {
                             </span>
                             <button
                               type="button"
-                              className="text-primary hover:underline"
+                              className="text-primary-ink hover:underline"
                               onClick={() => void onCopy("密码", entry.password)}
                             >
                               复制密码
@@ -605,7 +637,7 @@ export function HomeScreen() {
                             </span>
                             <button
                               type="button"
-                              className="text-primary hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:no-underline"
+                              className="text-primary-ink hover:underline disabled:cursor-not-allowed disabled:opacity-50 disabled:no-underline"
                               disabled={readOnly}
                               onClick={() => openEdit(entry)}
                             >

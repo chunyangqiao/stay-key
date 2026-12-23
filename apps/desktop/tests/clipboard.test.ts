@@ -75,3 +75,26 @@ it("读取剪贴板失败时仍尽力清除秘密", async () => {
   await vi.advanceTimersByTimeAsync(30_000);
   expect(await clipboard.readText()).toBe("");
 });
+
+it("退出前立即清除仍在等待定时的秘密", async () => {
+  const clipboard = fakeClipboard();
+  const secrets = createSecretClipboard(clipboard);
+
+  await secrets.copy("s3cret", 30_000);
+  await secrets.clearPending();
+
+  expect(await clipboard.readText()).toBe("");
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(await clipboard.readText()).toBe("");
+});
+
+it("退出前不清除用户已经替换的剪贴板内容", async () => {
+  const clipboard = fakeClipboard();
+  const secrets = createSecretClipboard(clipboard);
+
+  await secrets.copy("s3cret", 30_000);
+  await clipboard.writeText("用户自己复制的内容");
+  await secrets.clearPending();
+
+  expect(await clipboard.readText()).toBe("用户自己复制的内容");
+});

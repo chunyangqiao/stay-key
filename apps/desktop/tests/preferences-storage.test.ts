@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, expect, it } from "vitest";
 
-import { createPreferencesStorage, DEFAULT_DESKTOP_PREFERENCES } from "@/main/preferences-storage";
+import { createPreferencesStorage } from "@/main/preferences-storage";
 
 let userDataDir: string;
 let preferencesFile: string;
@@ -19,19 +19,14 @@ afterEach(async () => {
 });
 
 it("缺失或损坏的偏好文件回退到默认值", async () => {
-  expect(await createPreferencesStorage(preferencesFile).read()).toEqual(
-    DEFAULT_DESKTOP_PREFERENCES,
-  );
+  const expected = { listMaskEnabled: true, currentSiteSegmentEnabled: true };
+  expect(await createPreferencesStorage(preferencesFile).read()).toEqual(expected);
 
   await writeFile(preferencesFile, "{ 不是 JSON", "utf8");
-  expect(await createPreferencesStorage(preferencesFile).read()).toEqual(
-    DEFAULT_DESKTOP_PREFERENCES,
-  );
+  expect(await createPreferencesStorage(preferencesFile).read()).toEqual(expected);
 
   await writeFile(preferencesFile, JSON.stringify({ listMaskEnabled: "yes" }), "utf8");
-  expect(await createPreferencesStorage(preferencesFile).read()).toEqual(
-    DEFAULT_DESKTOP_PREFERENCES,
-  );
+  expect(await createPreferencesStorage(preferencesFile).read()).toEqual(expected);
 });
 
 it("update 合并写入，重新打开后保留显示偏好、窗口状态与上次页面", async () => {

@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 
 import { createVaultService, encryptVaultPayload } from "@stay-key/core";
 import {
+  SYNC_COUNTER_OPERATION_HEADER,
   SYNC_PROTOCOL_VERSION,
   SYNC_SERVICE_PATHS,
   SYNC_VAULT_RESET_HEADER,
@@ -16,9 +17,9 @@ import type { IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { WebSocket } from "ws";
 
-export type PairingReply = { status: number; body: unknown };
+type PairingReply = { status: number; body: unknown };
 
-export type TestService = {
+type TestService = {
   url: string;
   pairings: string[];
   tokens: string[];
@@ -131,8 +132,9 @@ export async function startTestService(
         response.end(JSON.stringify({ code: "not-paired" }));
         return;
       }
-      void readBody(request)
-        .then((raw) => {
+      void (async () => {
+        try {
+          const raw = await readBody(request);
           const parsed = parseSyncEnvelope(JSON.parse(raw));
           if (!parsed.ok) {
             const status = parsed.error.code === "invalid-envelope" ? 400 : 426;
@@ -156,6 +158,16 @@ export async function startTestService(
             );
             return;
           }
+          if (
+            request.headers[SYNC_COUNTER_OPERATION_HEADER] !== undefined &&
+            isCounterReset(parsed.envelope.vault) &&
+            envelope !== undefined &&
+            isCounterReset(envelope.vault)
+          ) {
+            response.writeHead(200, { "content-type": "application/json" });
+            response.end(JSON.stringify(envelope));
+            return;
+          }
           const committed: SyncEnvelope = {
             ...parsed.envelope,
             syncRevision: currentRevision + 1,
@@ -174,18 +186,23 @@ export async function startTestService(
           for (const socket of sockets) {
             socket.send(payload);
           }
-        })
-        .catch(() => response.writeHead(400).end());
+        } catch {
+          response.writeHead(400).end();
+        }
+      })();
       return;
     }
     if (request.method === "POST" && request.url === SYNC_SERVICE_PATHS.migration) {
-      void readBody(request)
-        .then((raw) => {
+      void (async () => {
+        try {
+          const raw = await readBody(request);
           migrations.push(JSON.parse(raw));
           response.writeHead(202, { "content-type": "application/json" });
           response.end(JSON.stringify({ migrationId: "m-1", status: "pending" }));
-        })
-        .catch(() => response.writeHead(400).end());
+        } catch {
+          response.writeHead(400).end();
+        }
+      })();
       return;
     }
     if (request.method === "GET" && request.url?.startsWith(`${SYNC_SERVICE_PATHS.migration}/`)) {
@@ -197,15 +214,18 @@ export async function startTestService(
       response.writeHead(404).end();
       return;
     }
-    void readBody(request)
-      .then((raw) => {
+    void (async () => {
+      try {
+        const raw = await readBody(request);
         const body = JSON.parse(raw) as { code: string };
         pairings.push(body.code);
         const result = reply(body.code);
         response.writeHead(result.status, { "content-type": "application/json" });
         response.end(JSON.stringify(result.body));
-      })
-      .catch(() => response.writeHead(400).end());
+      } catch {
+        response.writeHead(400).end();
+      }
+    })();
   });
   const events = new WebSocketServer({
     server,
@@ -310,6 +330,15 @@ export async function stopTestServices(): Promise<void> {
   while (services.length > 0) {
     await services.pop()?.stop();
   }
+}
+
+function isCounterReset(vault: PersistedVault): boolean {
+  return (
+    vault.masterFailCount === 0 &&
+    vault.masterCooldownUntil === undefined &&
+    vault.recoveryFailCount === 0 &&
+    vault.recoveryCooldownUntil === undefined
+  );
 }
 
 async function readBody(request: IncomingMessage): Promise<string> {

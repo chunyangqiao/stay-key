@@ -1,7 +1,8 @@
 import * as React from "react";
 import { Navigate, Route, Routes } from "react-router";
 
-import { panelPaths, regionHomePath, sessionRegion, type SessionRegion } from "./paths";
+import { useSessionRegion } from "./hooks/use-session-region";
+import { panelPaths, regionHomePath } from "./paths";
 import { ConnectDesktopScreen } from "./screens/connect-desktop-screen";
 import { HomeScreen } from "./screens/home-screen";
 import { RecoverScreen } from "./screens/recover-screen";
@@ -14,16 +15,16 @@ import { SettingsPairingScreen } from "./screens/settings-pairing-screen";
 import { SettingsRecoveryScreen } from "./screens/settings-recovery-screen";
 import { SettingsResetScreen } from "./screens/settings-reset-screen";
 import { SettingsSecurityScreen } from "./screens/settings-security-screen";
+import { SettingsShortcutsScreen } from "./screens/settings-shortcuts-screen";
 import { SetupPinScreen } from "./screens/setup-pin-screen";
 import { UnlockScreen } from "./screens/unlock-screen";
 import { WelcomeScreen } from "./screens/welcome-screen";
-import { useStayKeyState } from "./state";
+import { useStayKeyClient, useStayKeyState } from "./state";
+
+import type { SessionRegion } from "./paths";
 
 function RegionScreen({ region, children }: { region: SessionRegion; children: React.ReactNode }) {
-  const sync = useStayKeyState((state) => state.sync.status);
-  const hasVault = useStayKeyState((state) => state.hasVault);
-  const unlocked = useStayKeyState((state) => state.unlocked);
-  const actual = sessionRegion(sync, hasVault, unlocked);
+  const actual = useSessionRegion();
   if (actual !== region) {
     return <Navigate to={regionHomePath(actual)} replace />;
   }
@@ -31,14 +32,33 @@ function RegionScreen({ region, children }: { region: SessionRegion; children: R
 }
 
 function RegionFallback() {
-  const sync = useStayKeyState((state) => state.sync.status);
-  const hasVault = useStayKeyState((state) => state.hasVault);
-  const unlocked = useStayKeyState((state) => state.unlocked);
-  return <Navigate to={regionHomePath(sessionRegion(sync, hasVault, unlocked))} replace />;
+  const region = useSessionRegion();
+  return <Navigate to={regionHomePath(region)} replace />;
 }
 
 function gated(region: SessionRegion, element: React.ReactElement) {
   return <RegionScreen region={region}>{element}</RegionScreen>;
+}
+
+function PairingRoute() {
+  const region = useSessionRegion();
+  const migrationAuthorized = useStayKeyState((state) => state.migrationAuthorized);
+  if (region === "app" || (region === "setup" && migrationAuthorized)) {
+    return <SettingsPairingScreen />;
+  }
+  return <Navigate to={regionHomePath(region)} replace />;
+}
+
+function ShortcutsRoute() {
+  const client = useStayKeyClient();
+  const region = useSessionRegion();
+  if (region !== "app") {
+    return <Navigate to={regionHomePath(region)} replace />;
+  }
+  if (client.getSnapshot().appInfo.supportsShortcuts) {
+    return <SettingsShortcutsScreen />;
+  }
+  return <Navigate to={panelPaths.settings} replace />;
 }
 
 export function PanelRoutes() {
@@ -61,13 +81,14 @@ export function PanelRoutes() {
         path={panelPaths.settingsClipboard}
         element={gated("app", <SettingsClipboardScreen />)}
       />
+      <Route path={panelPaths.settingsShortcuts} element={<ShortcutsRoute />} />
       <Route path={panelPaths.settingsAbout} element={gated("app", <SettingsAboutScreen />)} />
       <Route
         path={panelPaths.settingsRecovery}
         element={gated("app", <SettingsRecoveryScreen />)}
       />
       <Route path={panelPaths.settingsReset} element={gated("app", <SettingsResetScreen />)} />
-      <Route path={panelPaths.settingsPairing} element={gated("app", <SettingsPairingScreen />)} />
+      <Route path={panelPaths.settingsPairing} element={<PairingRoute />} />
       <Route path="*" element={<RegionFallback />} />
     </Routes>
   );

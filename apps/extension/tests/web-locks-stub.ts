@@ -1,17 +1,13 @@
+import { createSerialQueue } from "@stay-key/core";
+
 export function createWebLocksStub() {
-  const pending = new Map<string, Promise<void>>();
+  const pending = new Map<string, ReturnType<typeof createSerialQueue>>();
 
   return {
     request<T>(name: string, action: () => Promise<T>): Promise<T> {
-      const next = (pending.get(name) ?? Promise.resolve()).then(action);
-      pending.set(
-        name,
-        next.then(
-          () => undefined,
-          () => undefined,
-        ),
-      );
-      return next;
+      const queue = pending.get(name) ?? createSerialQueue();
+      pending.set(name, queue);
+      return queue(action);
     },
   };
 }

@@ -49,7 +49,7 @@ async function startFakeDesktop() {
     }
     let body = "";
     request.on("data", (chunk) => {
-      body += chunk;
+      body = `${body}${chunk}`;
     });
     request.on("end", () => {
       let parsed;

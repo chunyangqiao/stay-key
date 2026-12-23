@@ -50,15 +50,15 @@ export type SyncEnvelopeParseError =
   | ProtocolIncompatibleError
   | VaultVersionIncompatibleError;
 
-export type SyncEnvelopeParseResult =
+type SyncEnvelopeParseResult =
   | { ok: true; envelope: SyncEnvelope }
   | { ok: false; error: SyncEnvelopeParseError };
 
-export type SyncVaultParseResult =
+type SyncVaultParseResult =
   | { ok: true; vault: PersistedVault }
   | { ok: false; error: SyncEnvelopeParseError };
 
-export type SyncProtocolVersionParseResult =
+type SyncProtocolVersionParseResult =
   | { ok: true; protocolVersion: typeof SYNC_PROTOCOL_VERSION; value: Record<string, unknown> }
   | { ok: false; error: SyncEnvelopeParseError };
 
@@ -72,7 +72,11 @@ export function parseSyncProtocolVersion(value: unknown): SyncProtocolVersionPar
     return invalidEnvelope([{ path: "protocolVersion", kind: "missing" }]);
   }
 
-  if (typeof protocolVersion !== "number" || !Number.isSafeInteger(protocolVersion)) {
+  if (
+    typeof protocolVersion !== "number" ||
+    !Number.isSafeInteger(protocolVersion) ||
+    protocolVersion < 1
+  ) {
     return invalidEnvelope([{ path: "protocolVersion", kind: "malformed" }]);
   }
 

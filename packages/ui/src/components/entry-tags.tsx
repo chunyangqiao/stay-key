@@ -21,19 +21,14 @@ export function EntryTags({ tags }: { tags: string[] }) {
   return (
     <span className="flex min-w-0 shrink items-center gap-1">
       {visible.map((tag) => (
-        <Badge
-          key={tag}
-          variant="secondary"
-          className="max-w-[6.5rem] truncate rounded-full"
-          title={tag}
-        >
+        <Badge key={tag} variant="secondary" className="max-w-[6.5rem] truncate" title={tag}>
           {truncateLabel(tag)}
         </Badge>
       ))}
       {overflow > 0 ? (
         <Badge
           variant="outline"
-          className="rounded-full tabular-nums"
+          className="tabular-nums"
           title={tags.slice(MAX_VISIBLE).join("、")}
         >
           +{overflow}

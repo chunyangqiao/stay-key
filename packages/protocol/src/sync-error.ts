@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { syncRevisionSchema } from "./sync-revision";
 
+import type { VaultIntegrityIssue } from "@stay-key/core";
+
 export type SyncEnvelopeIssue = {
   path: string;
   kind: "missing" | "malformed" | "unknown-field";
@@ -37,23 +39,23 @@ export type NotPairedError = {
   code: "not-paired";
 };
 
-export type CredentialRevokedError = {
+type CredentialRevokedError = {
   code: "credential-revoked";
 };
 
-export type PairingCodeInvalidError = {
+type PairingCodeInvalidError = {
   code: "pairing-code-invalid";
 };
 
-export type PairingCodeExpiredError = {
+type PairingCodeExpiredError = {
   code: "pairing-code-expired";
 };
 
-export type PairingCodeUsedError = {
+type PairingCodeUsedError = {
   code: "pairing-code-used";
 };
 
-export type PairingRequestInvalidError = {
+type PairingRequestInvalidError = {
   code: "pairing-request-invalid";
 };
 
@@ -61,8 +63,13 @@ export type PairingUnavailableError = {
   code: "pairing-unavailable";
 };
 
-export type ServiceUnavailableError = {
+type ServiceUnavailableError = {
   code: "service-unavailable";
+};
+
+export type VaultIntegrityInvalidError = {
+  code: "vault-integrity-invalid";
+  issues: VaultIntegrityIssue[];
 };
 
 export type PairingError =
@@ -79,45 +86,69 @@ export type SyncError =
   | SyncConflictError
   | NotPairedError
   | CredentialRevokedError
-  | ServiceUnavailableError;
+  | ServiceUnavailableError
+  | VaultIntegrityInvalidError;
 
-const envelopeIssueSchema = z.object({
-  path: z.string(),
-  kind: z.enum(["missing", "malformed", "unknown-field"]),
-});
+const envelopeIssueSchema = z
+  .object({
+    path: z.string(),
+    kind: z.enum(["missing", "malformed", "unknown-field"]),
+  })
+  .strict();
 
-export const syncConflictSchema = z.object({
-  expectedSyncRevision: syncRevisionSchema,
-  currentSyncRevision: syncRevisionSchema,
-});
+const vaultIntegrityIssueSchema = z
+  .object({
+    path: z.string(),
+    kind: z.enum(["invalid-base64", "invalid-length", "invalid-value"]),
+  })
+  .strict();
 
-export const syncErrorSchema = z.discriminatedUnion("code", [
-  z.object({
-    code: z.literal("invalid-envelope"),
-    issues: z.array(envelopeIssueSchema),
-  }),
-  z.object({
-    code: z.literal("protocol-incompatible"),
-    supportedProtocolVersion: z.number().int(),
-    receivedProtocolVersion: z.number().int(),
-  }),
-  z.object({
-    code: z.literal("vault-version-incompatible"),
-    supportedVaultVersion: z.number().int(),
-    receivedVaultVersion: z.number().int(),
-  }),
+export const syncConflictSchema = z
+  .object({
+    expectedSyncRevision: syncRevisionSchema,
+    currentSyncRevision: syncRevisionSchema,
+  })
+  .strict();
+
+const syncErrorSchema = z.discriminatedUnion("code", [
+  z
+    .object({
+      code: z.literal("invalid-envelope"),
+      issues: z.array(envelopeIssueSchema),
+    })
+    .strict(),
+  z
+    .object({
+      code: z.literal("protocol-incompatible"),
+      supportedProtocolVersion: z.number().int(),
+      receivedProtocolVersion: z.number().int(),
+    })
+    .strict(),
+  z
+    .object({
+      code: z.literal("vault-version-incompatible"),
+      supportedVaultVersion: z.number().int(),
+      receivedVaultVersion: z.number().int(),
+    })
+    .strict(),
   syncConflictSchema.extend({ code: z.literal("sync-conflict") }),
-  z.object({ code: z.literal("not-paired") }),
-  z.object({ code: z.literal("credential-revoked") }),
-  z.object({ code: z.literal("service-unavailable") }),
+  z.object({ code: z.literal("not-paired") }).strict(),
+  z.object({ code: z.literal("credential-revoked") }).strict(),
+  z.object({ code: z.literal("service-unavailable") }).strict(),
+  z
+    .object({
+      code: z.literal("vault-integrity-invalid"),
+      issues: z.array(vaultIntegrityIssueSchema),
+    })
+    .strict(),
 ]);
 
 const pairingErrorSchema = z.discriminatedUnion("code", [
-  z.object({ code: z.literal("pairing-code-invalid") }),
-  z.object({ code: z.literal("pairing-code-expired") }),
-  z.object({ code: z.literal("pairing-code-used") }),
-  z.object({ code: z.literal("pairing-request-invalid") }),
-  z.object({ code: z.literal("pairing-unavailable") }),
+  z.object({ code: z.literal("pairing-code-invalid") }).strict(),
+  z.object({ code: z.literal("pairing-code-expired") }).strict(),
+  z.object({ code: z.literal("pairing-code-used") }).strict(),
+  z.object({ code: z.literal("pairing-request-invalid") }).strict(),
+  z.object({ code: z.literal("pairing-unavailable") }).strict(),
 ]);
 
 export function parseSyncError(value: unknown): SyncError | undefined {

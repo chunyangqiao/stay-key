@@ -1,9 +1,8 @@
 import { readFile, rm } from "node:fs/promises";
 
-import { persistedVaultSchema } from "@stay-key/core";
+import { createSerialQueue, persistedVaultSchema } from "@stay-key/core";
 
 import { writeFileAtomic } from "./atomic-file";
-import { createSerialQueue } from "./serial-queue";
 
 import type { VaultStorage } from "@stay-key/core";
 

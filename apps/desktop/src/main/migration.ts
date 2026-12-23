@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { readdir, rm } from "node:fs/promises";
+import path from "node:path";
 
 import { validateVaultIntegrity } from "@stay-key/core";
 import { SYNC_PROTOCOL_VERSION } from "@stay-key/protocol";
@@ -17,22 +19,39 @@ import type {
 import type { MigrationDecision } from "@stay-key/ui/client";
 
 const MAX_REMEMBERED_RESULTS = 8;
+const MIGRATION_ARCHIVE_PREFIX = "vault.before-migration-";
 
-export type MigrationSnapshot = {
+export async function clearMigrationArchives(userDataDir: string): Promise<void> {
+  const entries = await readdir(userDataDir);
+  await Promise.all(
+    entries
+      .filter(
+        (name) =>
+          name.startsWith(MIGRATION_ARCHIVE_PREFIX) &&
+          (name.endsWith(".json") || name.endsWith(".json.tmp")),
+      )
+      .map((name) => rm(path.join(userDataDir, name), { force: true })),
+  );
+}
+
+type MigrationSnapshot = {
   migrationId: string;
   clientName: string;
   receivedAt: number;
 };
 
-export type MigrationStageResult =
+type MigrationStageResult =
   | { ok: true; migrationId: string }
   | { ok: false; error: MigrationStageError | NotPairedError };
 
-export type MigrationResolveResult =
+type MigrationResolveResult =
   | { ok: true; status: SyncMigrationStatus }
-  | { ok: false; error: MigrationNotFoundError | MigrationDecisionInvalidError };
+  | {
+      ok: false;
+      error: MigrationNotFoundError | MigrationDecisionInvalidError | NotPairedError;
+    };
 
-export type MigrationEvent =
+type MigrationEvent =
   | { type: "pending"; snapshot: MigrationSnapshot }
   | { type: "committed"; envelope: SyncEnvelope; source: MigrationSource }
   | { type: "cancelled" };
@@ -44,16 +63,20 @@ export type MigrationManager = {
   ): Promise<MigrationStageResult>;
   cancelForClient(clientId: string): boolean;
   cancelPending(): boolean;
-  resolve(decision: MigrationDecision): Promise<MigrationResolveResult>;
+  resolve(
+    decision: MigrationDecision,
+    isAuthorized: () => boolean,
+  ): Promise<MigrationResolveResult>;
   status(migrationId: string): SyncMigrationStatus | undefined;
   snapshot(): MigrationSnapshot | undefined;
   subscribe(listener: (event: MigrationEvent) => void): () => void;
 };
 
-export type MigrationManagerOptions = {
+type MigrationManagerOptions = {
   storage: EnvelopeStorage;
   serialize: <T>(action: () => Promise<T>) => Promise<T>;
   retainVault: (vault: PersistedVault, migrationId: string) => Promise<void>;
+  discardRetainedVault?: (migrationId: string) => Promise<void>;
   createId?: () => string;
   now?: () => number;
 };
@@ -64,7 +87,7 @@ type PendingMigration = MigrationSnapshot & {
 };
 
 export function createMigrationManager(options: MigrationManagerOptions): MigrationManager {
-  const { storage, serialize, retainVault } = options;
+  const { storage, serialize, retainVault, discardRetainedVault } = options;
   const createId = options.createId ?? randomUUID;
   const now = options.now ?? Date.now;
   const listeners = new Set<(event: MigrationEvent) => void>();
@@ -152,23 +175,27 @@ export function createMigrationManager(options: MigrationManagerOptions): Migrat
       });
     },
 
-    resolve(decision) {
+    resolve(decision, isAuthorized) {
       return serialize(async (): Promise<MigrationResolveResult> => {
+        if (!isAuthorized()) {
+          return { ok: false, error: { code: "not-paired" } };
+        }
         if (pending === undefined) {
           return { ok: false, error: { code: "migration-not-found" } };
         }
 
         const staged = pending;
         if (decision === "cancel") {
-          pending = undefined;
+          cancelStaged(staged);
           const status: SyncMigrationStatus = { status: "cancelled" };
-          remember(staged.migrationId, status);
-          notify({ type: "cancelled" });
           return { ok: true, status };
         }
 
         const state = await storage.readState();
         const current = state.reset ? undefined : await storage.read();
+        if (!isAuthorized()) {
+          return { ok: false, error: { code: "not-paired" } };
+        }
         if (decision === "keep-desktop") {
           if (current === undefined) {
             return { ok: false, error: { code: "migration-decision-invalid" } };
@@ -187,6 +214,10 @@ export function createMigrationManager(options: MigrationManagerOptions): Migrat
 
         if (current !== undefined) {
           await retainVault(current.vault, staged.migrationId);
+        }
+        if (!isAuthorized()) {
+          await discardRetainedVault?.(staged.migrationId);
+          return { ok: false, error: { code: "not-paired" } };
         }
         const envelope: SyncEnvelope = {
           protocolVersion: SYNC_PROTOCOL_VERSION,
@@ -222,7 +253,9 @@ export function createMigrationManager(options: MigrationManagerOptions): Migrat
 
     subscribe(listener) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 }

@@ -9,7 +9,9 @@ const bridge: StayKeyBridge = {
   onState(listener) {
     const relay = (_event: Electron.IpcRendererEvent, payload: unknown) => listener(payload);
     ipcRenderer.on(CLIENT_EVENT_CHANNEL, relay);
-    return () => ipcRenderer.removeListener(CLIENT_EVENT_CHANNEL, relay);
+    return () => {
+      ipcRenderer.removeListener(CLIENT_EVENT_CHANNEL, relay);
+    };
   },
 };
 

@@ -3,7 +3,7 @@ import * as React from "react";
 
 import { cn } from "../utils";
 
-export type PinOtpProps = {
+type PinOtpProps = {
   id?: string;
   value: string;
   onChange: (value: string) => void;
@@ -193,12 +193,12 @@ export function PinOtp({
           aria-label={`${ariaLabel} 第 ${index + 1} 位`}
           aria-invalid={invalid || undefined}
           className={cn(
-            "h-12 w-full min-w-0 appearance-none rounded-lg border bg-background text-center text-lg font-medium tabular-nums text-foreground transition-colors",
+            "h-12 w-full min-w-0 appearance-none rounded-lg border bg-transparent text-center text-base font-normal tabular-nums text-foreground transition-colors min-[48rem]:text-sm dark:bg-input/30",
             "focus-visible:outline-2 focus-visible:outline-offset-[-1px]",
-            "disabled:cursor-not-allowed disabled:opacity-45 disabled:bg-secondary disabled:text-muted-foreground",
+            "disabled:cursor-not-allowed disabled:opacity-50",
             invalid
               ? "border-destructive focus-visible:border-destructive focus-visible:outline-destructive"
-              : "border-input focus-visible:border-primary focus-visible:outline-ring",
+              : "border-input focus-visible:outline-ring",
           )}
           onChange={(event) => handleChange(index, event.target.value)}
           onKeyDown={(event) => handleKeyDown(index, event)}

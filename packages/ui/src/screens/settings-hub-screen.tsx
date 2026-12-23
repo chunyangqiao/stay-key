@@ -7,7 +7,6 @@ import { AppHeader } from "../components/app-header";
 import { Screen, ScreenBody, ScreenFooter, SectionLabel } from "../components/screen";
 import { Button } from "../components/ui/button";
 import { Switch } from "../components/ui/switch";
-import { useReadOnly } from "../hooks/use-read-only";
 import { panelPaths } from "../paths";
 import { idleLockOptionsMs } from "../settings-options";
 import { useStayKeyClient, useStayKeyState } from "../state";
@@ -33,9 +32,9 @@ export function SettingsHubScreen() {
   const navigate = useNavigate();
   const client = useStayKeyClient();
   const { settings, appInfo, pairing, migration } = useStayKeyState();
-  const readOnly = useReadOnly();
-  const VERSION = appInfo.version;
-  const { resolvedTheme, setTheme } = useTheme();
+  const version = appInfo.version;
+  const { resolvedTheme, setTheme, theme } = useTheme();
+  const selectedTheme = theme ?? "system";
 
   const idleLockMs = settings.idleLockMs;
   const clipboardClearMs = settings.clipboardClearMs;
@@ -116,7 +115,6 @@ export function SettingsHubScreen() {
             <span className="text-sm font-medium text-foreground">列表掩码</span>
             <Switch
               checked={listMaskEnabled}
-              disabled={readOnly}
               onCheckedChange={(checked) =>
                 void patchSettings({ listMaskEnabled: checked === true })
               }
@@ -124,19 +122,46 @@ export function SettingsHubScreen() {
             />
           </div>
           <div className="flex h-11 items-center justify-between gap-3 border-t border-border px-3">
-            <span className="text-sm font-medium text-foreground">当前站点块</span>
-            <Switch
-              checked={currentSiteSegmentEnabled}
-              disabled={readOnly}
-              onCheckedChange={(checked) =>
-                void patchSettings({ currentSiteSegmentEnabled: checked === true })
-              }
-              aria-label="当前站点块"
-            />
+            <span className="text-sm font-medium text-foreground">主题</span>
+            <div className="flex items-center gap-1 rounded-lg bg-secondary p-1">
+              {[
+                { value: "light", label: "浅色" },
+                { value: "dark", label: "深色" },
+                { value: "system", label: "跟随系统" },
+              ].map((option) => (
+                <Button
+                  key={option.value}
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className={
+                    selectedTheme === option.value
+                      ? "bg-segment-thumb text-foreground hover:bg-segment-thumb"
+                      : "text-muted-foreground"
+                  }
+                  aria-pressed={selectedTheme === option.value}
+                  onClick={() => setTheme(option.value)}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </div>
           </div>
+          {appInfo.supportsCurrentSite ? (
+            <div className="flex h-11 items-center justify-between gap-3 border-t border-border px-3">
+              <span className="text-sm font-medium text-foreground">当前站点块</span>
+              <Switch
+                checked={currentSiteSegmentEnabled}
+                onCheckedChange={(checked) =>
+                  void patchSettings({ currentSiteSegmentEnabled: checked === true })
+                }
+                aria-label="当前站点块"
+              />
+            </div>
+          ) : null}
           <button
             type="button"
-            className="flex h-11 w-full items-center justify-between gap-3 border-t border-border px-3 text-left transition-colors hover:bg-foreground/[0.03] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            className="flex h-11 w-full items-center justify-between gap-3 border-t border-border px-3 text-left transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
             onClick={() => void navigate(panelPaths.settingsClipboard)}
           >
             <span className="text-sm font-medium text-foreground">复制后清除剪贴板</span>
@@ -145,6 +170,12 @@ export function SettingsHubScreen() {
               <ChevronRight className="size-4" aria-hidden />
             </span>
           </button>
+          {appInfo.supportsShortcuts ? (
+            <SettingsNavRow
+              label="快捷操作"
+              onClick={() => void navigate(panelPaths.settingsShortcuts)}
+            />
+          ) : null}
         </SettingsGroup>
 
         <SettingsEntryFileSection />
@@ -153,7 +184,7 @@ export function SettingsHubScreen() {
         <SettingsGroup className="mt-2">
           <SettingsNavRow
             label="Stay Key"
-            value={VERSION}
+            value={version}
             onClick={() => void navigate(panelPaths.settingsAbout)}
           />
         </SettingsGroup>
@@ -164,7 +195,7 @@ export function SettingsHubScreen() {
           type="button"
           variant="outline"
           size="lg"
-          className="w-full border-primary text-primary hover:bg-primary/5 hover:text-primary"
+          className="w-full"
           onClick={() => void client.lock().catch(() => toast.message("无法清除解锁会话。"))}
         >
           立即锁定

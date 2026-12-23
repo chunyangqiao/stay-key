@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="apps/extension/public/icon128.png" alt="Stay Key" width="96" />
+  <img src="packages/assets/icons/icon128.png" alt="Stay Key" width="96" />
 </p>
 
 # Stay Key
@@ -24,7 +24,7 @@ Stay Key 是一个本地优先的 Chrome 密码库，运行在浏览器侧边栏
 - **自动锁定**——空闲一段时间后自动锁定。可选 1 到 30 分钟，默认 2 分钟。系统锁屏会立即结束本次解锁。
 - **主题**——浅色、深色或跟随系统。
 
-首次启动时，Stay Key 会请你设置 6 位数字 PIN 码和提示问题，然后在本机创建加密保险库。
+首次启动时，Stay Key Desktop 会请你设置 6 位数字 PIN 码和提示问题，然后在本机创建加密保险库。新的 Chrome Extension 会连接 Desktop，不会创建第二份保险库；已有 Extension 保险库只会在你确认来源后迁移。
 
 ## 安全
 
@@ -32,7 +32,7 @@ Stay Key 是一个本地优先的 Chrome 密码库，运行在浏览器侧边栏
 
 ## 本地开发
 
-环境要求：Node.js 22.12 或更新版本、pnpm 12.15.0、Google Chrome 114 或更新版本。
+环境要求：Node.js >=22.13.0、pnpm 12.15.0、Google Chrome 114 或更新版本。
 
 ```bash
 pnpm install

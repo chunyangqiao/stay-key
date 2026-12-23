@@ -5,7 +5,7 @@ type EntryFileWriter = {
 };
 
 /** A selected destination with its original contents already captured by the adapter. */
-export type EntryFileSaveTarget = {
+type EntryFileSaveTarget = {
   isNew: boolean;
   open(): Promise<EntryFileWriter>;
   restore(): Promise<void>;
@@ -39,21 +39,18 @@ export async function saveEntryFile(
     } catch {
       // Restoring the original contents is still required if abort fails.
     }
-    const active = await Promise.resolve()
-      .then(stillCurrent)
-      .catch(() => false);
-    await rollbackEntryFile(target, !active);
+    await rollbackEntryFile(target);
     throw error;
   }
 
   try {
     await writer?.abort();
   } finally {
-    await rollbackEntryFile(target, true);
+    await rollbackEntryFile(target);
   }
   return false;
 }
 
-function rollbackEntryFile(target: EntryFileSaveTarget, sessionEnded: boolean): Promise<void> {
-  return sessionEnded && target.isNew ? target.remove() : target.restore();
+function rollbackEntryFile(target: EntryFileSaveTarget): Promise<void> {
+  return target.isNew ? target.remove() : target.restore();
 }

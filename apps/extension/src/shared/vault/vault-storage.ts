@@ -1,14 +1,20 @@
+import { persistedVaultSchema } from "@stay-key/core";
+
 import type { PersistedVault, VaultStorage } from "@stay-key/core";
 
 export const VAULT_STORAGE_KEY = "stay-key.vault";
 
 export async function readPersistedVault(): Promise<PersistedVault | undefined> {
   const result = await chrome.storage.local.get(VAULT_STORAGE_KEY);
-  const value = result[VAULT_STORAGE_KEY];
-  if (!value) {
+  const value: unknown = result[VAULT_STORAGE_KEY];
+  if (value === undefined) {
     return undefined;
   }
-  return value as PersistedVault;
+  const vault = persistedVaultSchema.safeParse(value);
+  if (!vault.success) {
+    throw new Error("保险库文件已损坏，无法读取。");
+  }
+  return vault.data;
 }
 
 export async function writePersistedVault(vault: PersistedVault): Promise<void> {

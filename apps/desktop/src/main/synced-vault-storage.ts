@@ -4,11 +4,11 @@ import type { EnvelopeStorage } from "./envelope-storage";
 import type { PersistedVault, VaultStorage } from "@stay-key/core";
 import type { SyncEnvelope } from "@stay-key/protocol";
 
-export type SyncedVaultStorage = VaultStorage & {
+type SyncedVaultStorage = VaultStorage & {
   withAuthRevisionBump<T>(action: () => Promise<T>): Promise<T>;
 };
 
-export type SyncedVaultStorageOptions = {
+type SyncedVaultStorageOptions = {
   storage: EnvelopeStorage;
   vaultStorage: VaultStorage;
 };

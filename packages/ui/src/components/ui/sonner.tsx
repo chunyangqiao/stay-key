@@ -7,7 +7,9 @@ import {
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import * as React from "react";
-import { Toaster as Sonner, type ToasterProps } from "sonner";
+import { Toaster as Sonner } from "sonner";
+
+import type { ToasterProps } from "sonner";
 
 export function Toaster({ ...props }: ToasterProps) {
   const { theme = "system" } = useTheme();

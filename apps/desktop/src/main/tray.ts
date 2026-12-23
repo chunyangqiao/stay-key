@@ -1,7 +1,7 @@
 import trayIcon from "@stay-key/assets/icons/icon16.png";
 import { Menu, Tray, nativeImage } from "electron";
 
-export type TrayActions = {
+type TrayActions = {
   show(): void;
   quit(): void;
 };

@@ -17,7 +17,7 @@ const PAIRING_ERROR_MESSAGE: Record<Extract<PairDesktopResult, { ok: false }>["e
   "service-unavailable": "无法连接 Desktop，请确认 Desktop 正在运行。",
 };
 
-export function DesktopPairingForm() {
+export function DesktopPairingForm({ disabled = false }: { disabled?: boolean }) {
   const client = useStayKeyClient();
   const [code, setCode] = React.useState("");
   const [error, setError] = React.useState<string | undefined>();
@@ -29,7 +29,7 @@ export function DesktopPairingForm() {
 
   async function connect(event: React.FormEvent) {
     event.preventDefault();
-    if (pending || !client.pairDesktop || code.trim() === "") {
+    if (disabled || pending || !client.pairDesktop || code.trim() === "") {
       return;
     }
     setPending(true);
@@ -49,17 +49,17 @@ export function DesktopPairingForm() {
   return (
     <form className="mt-6 flex flex-col gap-3" onSubmit={(event) => void connect(event)}>
       <label className="flex flex-col gap-1.5" htmlFor="desktop-pairing-code">
-        <span className="text-xs font-medium text-muted-foreground">配对码</span>
+        <span className="text-sm font-medium text-muted-foreground">配对码</span>
         <Input
           id="desktop-pairing-code"
-          className="h-11 font-mono text-base tracking-[0.2em] uppercase"
+          className="tracking-[0.2em] uppercase"
           placeholder="ABCD-2345"
           autoComplete="off"
           autoCapitalize="characters"
           spellCheck={false}
           aria-invalid={error !== undefined}
           value={code}
-          disabled={pending}
+          disabled={disabled || pending}
           onChange={(event) => {
             setCode(event.target.value);
             if (error !== undefined) {
@@ -75,7 +75,7 @@ export function DesktopPairingForm() {
         </Alert>
       ) : null}
 
-      <Button type="submit" className="w-full" disabled={pending || code.trim() === ""}>
+      <Button type="submit" className="w-full" disabled={disabled || pending || code.trim() === ""}>
         {pending ? "连接中…" : "连接 Desktop"}
       </Button>
     </form>

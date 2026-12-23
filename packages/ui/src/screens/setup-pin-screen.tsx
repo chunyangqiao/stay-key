@@ -28,7 +28,7 @@ export function SetupPinScreen() {
     <Screen>
       <BrandHeader />
       <ScreenBody className="relative flex flex-col px-4 pt-7 pb-8">
-        <h2 className="text-title font-semibold text-foreground">设置 PIN 码</h2>
+        <h2 className="text-title font-normal text-foreground">设置 PIN 码</h2>
         <p className="mt-2 text-sm leading-5 text-muted-foreground">
           请设置用于解锁本机保险库的 6 位数字 PIN 码。
         </p>

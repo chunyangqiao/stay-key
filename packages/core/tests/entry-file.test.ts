@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { parseEntryFile, planImport, serializeEntryFile, type VaultEntry } from "../src";
+import { parseEntryFile, planImport, serializeEntryFile } from "../src";
+
+import type { VaultEntry } from "../src";
 
 function saved(
   overrides: Partial<VaultEntry> & Pick<VaultEntry, "host" | "username" | "password">,
@@ -231,6 +233,15 @@ describe("planImport", () => {
     const existing = [saved({ host: "keep.example", username: "amy", password: "p" })];
     const plan = planImport(existing, [], now, ids());
     expect(plan).toEqual({ added: 0, skipped: 0, entries: existing });
+  });
+
+  it("generates entry ids with the default id factory", () => {
+    const incoming = { host: "example.com", username: "amy", password: "secret", tags: [] };
+    const plan = planImport([], [incoming], now);
+
+    expect(plan.added).toBe(1);
+    expect(plan.entries[0]?.id).toEqual(expect.any(String));
+    expect(plan.entries[0]?.id).not.toBe("");
   });
 
   it("does not add or count blank input when planning a merge directly", () => {

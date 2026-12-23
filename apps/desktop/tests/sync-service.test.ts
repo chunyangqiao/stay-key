@@ -3,7 +3,9 @@ import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { createSerialQueue } from "@stay-key/core";
 import {
+  SYNC_COUNTER_OPERATION_HEADER,
   SYNC_PROTOCOL_VERSION,
   SYNC_PROTOCOL_VERSION_HEADER,
   SYNC_SERVICE_PATHS,
@@ -20,13 +22,14 @@ import { createClientHost } from "@/main/client-host";
 import { createFileEnvelopeStorage } from "@/main/envelope-storage";
 import { createMigrationManager } from "@/main/migration";
 import { createPairingManager } from "@/main/pairing";
-import { createSerialQueue } from "@/main/serial-queue";
 import { startSyncService } from "@/main/sync-service";
+import { createSyncedVaultStorage } from "@/main/synced-vault-storage";
 import { createFileVaultStorage } from "@/main/vault-storage";
 
 import { createTestProtector, hostPorts, onboarding } from "./helpers";
 
 import type { ClientCredentialStore } from "@/main/client-credentials";
+import type { EnvelopeStorage } from "@/main/envelope-storage";
 import type { PairingManager } from "@/main/pairing";
 import type { SyncService } from "@/main/sync-service";
 import type { PersistedVault } from "@stay-key/core";
@@ -47,7 +50,8 @@ const vault: PersistedVault = {
   },
   payload: {
     iv: "yY9coqqktfgfpAYX",
-    ciphertext: "SregadPpePiydyXwlbZTiUs2Wkf1koAefdPuK2oCAzKba9Agu8QEd4ZGSaCE7Gc",
+    ciphertext:
+      "SregadPpePiydyXwlbZTiUs2Wkf1koAefdPuK2oCAzKba9Agu8QEd4ZGSaCE7GcLAPIqEHcoAJ2AuyitaOmrZ/61yhG0MnXv3jDZuRtEb+z8bMUmwn/gSROqM2fJyMnw4oXkJhfrKuEUhE7Hwxddo2MjxPT+QoQ/y6mcn6Y8U8+MTMEEbvVwiLRKx6t2M06jmQW+RJv/ukxOIVKLesYEKQjKAKRMQR7VBHMt",
   },
   masterFailCount: 0,
   recoveryFailCount: 0,
@@ -74,6 +78,7 @@ let service: SyncService | undefined;
 let credentials: ClientCredentialStore;
 let pairing: PairingManager;
 let token: string;
+let storage: EnvelopeStorage;
 
 beforeEach(async () => {
   userDataDir = await mkdtemp(path.join(tmpdir(), "stay-key-sync-"));
@@ -104,7 +109,7 @@ async function start(): Promise<SyncService> {
   token = redeemed.client.token;
 
   const serialize = createSerialQueue();
-  const storage = createFileEnvelopeStorage(
+  storage = createFileEnvelopeStorage(
     createFileVaultStorage(vaultPath),
     path.join(userDataDir, "sync-state.json"),
   );
@@ -207,6 +212,7 @@ it("只撤销指定客户端，关闭其事件流并拒绝之后的连接", asyn
         clientId,
         connected: true,
         lastConnectedAt: expect.any(Number),
+        lastSyncedAt: expect.any(Number),
         syncStatus: "up-to-date",
       }),
       expect.objectContaining({ connected: true, syncStatus: "pending" }),
@@ -216,8 +222,12 @@ it("只撤销指定客户端，关闭其事件流并拒绝之后的连接", asyn
   const closed = once(first, "close");
   await expect(pairing.revokeClient(clientId)).resolves.toBe(true);
   await closed;
-  expect((await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope)).status).toBe(401);
-  expect((await putEnvelope(service, baseEnvelope())).status).toBe(401);
+  const revokedRead = await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope);
+  expect(revokedRead.status).toBe(401);
+  expect(await revokedRead.json()).toEqual({ code: "credential-revoked" });
+  const revokedWrite = await putEnvelope(service, baseEnvelope());
+  expect(revokedWrite.status).toBe(401);
+  expect(await revokedWrite.json()).toEqual({ code: "credential-revoked" });
   await expect(once(open(token), "open")).rejects.toThrow(/401/);
   const updated = nextEvent(second);
   expect(
@@ -231,10 +241,69 @@ it("只撤销指定客户端，关闭其事件流并拒绝之后的连接", asyn
   );
   await restarted.init();
   expect(restarted.find(token)).toBeUndefined();
+  expect(restarted.isRevoked(token)).toBe(true);
   expect(restarted.find(secondToken)).toMatchObject({
     clientName: "另一个扩展",
     lastConnectedAt: expect.any(Number),
   });
+});
+
+it("重连时先补发重置事件，再报告重置后新建的保险库", async () => {
+  service = await start();
+  expect((await putEnvelope(service, baseEnvelope())).status).toBe(200);
+  const open = () =>
+    new WebSocket(
+      `ws://127.0.0.1:${String(service?.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(token)}&${SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM}=${String(SYNC_PROTOCOL_VERSION)}`,
+    );
+  const first = open();
+  const firstReady = nextEvent(first);
+  await once(first, "open");
+  expect(await firstReady).toEqual({
+    protocolVersion: 3,
+    type: "ready",
+    syncRevision: 1,
+    authRevision: 0,
+  });
+  const firstClosed = once(first, "close");
+  first.close();
+  await firstClosed;
+
+  await storage.reset();
+  await storage.write({ ...baseEnvelope(), syncRevision: 3, authRevision: 1 });
+
+  const second = open();
+  const messages: unknown[] = [];
+  second.on("message", (data) => messages.push(JSON.parse(data.toString())));
+  await once(second, "open");
+  await vi.waitFor(() => expect(messages).toHaveLength(2));
+  expect(messages).toEqual([
+    {
+      protocolVersion: 3,
+      type: "vault-reset",
+      syncRevision: 2,
+      authRevision: 1,
+    },
+    {
+      protocolVersion: 3,
+      type: "ready",
+      syncRevision: 3,
+      authRevision: 1,
+    },
+  ]);
+  second.close();
+});
+
+it("HTTP 信封响应携带最近重置修订", async () => {
+  service = await start();
+  expect((await putEnvelope(service, baseEnvelope())).status).toBe(200);
+  await storage.reset();
+  await storage.write({ ...baseEnvelope(), syncRevision: 3, authRevision: 1 });
+
+  const response = await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope);
+
+  expect(response.status).toBe(200);
+  expect(response.headers.get("x-stay-key-reset-revision")).toBe("2");
+  expect(response.headers.get("x-stay-key-reset-auth-revision")).toBe("1");
 });
 
 it("握手只在回环地址返回同步协议版本", async () => {
@@ -244,7 +313,7 @@ it("握手只在回环地址返回同步协议版本", async () => {
   const response = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.health));
 
   expect(response.status).toBe(200);
-  expect(await response.json()).toEqual({ protocolVersion: SYNC_PROTOCOL_VERSION });
+  expect(await response.json()).toEqual({ protocolVersion: 3 });
 });
 
 it("读取返回加密信封，提交后提升同步修订并以原子替换保存", async () => {
@@ -262,6 +331,7 @@ it("读取返回加密信封，提交后提升同步修订并以原子替换保�
   expect(readBack.status).toBe(200);
   expect(await readBack.json()).toEqual(committed);
   expect(JSON.parse(await readFile(vaultPath, "utf8"))).toEqual(vault);
+  await credentials.waitForWrites();
   expect((await readdir(userDataDir)).sort()).toEqual([
     "paired-clients.json",
     "sync-state.json",
@@ -297,13 +367,13 @@ it("只接受加密信封，明文秘密、未知字段和不兼容协议都被�
 
   const wrongProtocol = await putEnvelope(service, {
     ...committed,
-    protocolVersion: SYNC_PROTOCOL_VERSION + 1,
+    protocolVersion: 4,
   });
   expect(wrongProtocol.status).toBe(426);
   expect(await wrongProtocol.json()).toEqual({
     code: "protocol-incompatible",
-    supportedProtocolVersion: SYNC_PROTOCOL_VERSION,
-    receivedProtocolVersion: SYNC_PROTOCOL_VERSION + 1,
+    supportedProtocolVersion: 3,
+    receivedProtocolVersion: 4,
   });
 
   const wrongVaultVersion = await putEnvelope(service, {
@@ -315,6 +385,125 @@ it("只接受加密信封，明文秘密、未知字段和不兼容协议都被�
     code: "vault-version-incompatible",
     supportedVaultVersion: 1,
     receivedVaultVersion: 2,
+  });
+});
+
+it("拒绝加密结构或安全设置无效的常规同步写入", async () => {
+  service = await start();
+  const submitted = baseEnvelope();
+  const response = await putEnvelope(service, {
+    ...submitted,
+    vault: { ...submitted.vault, settings: { ...submitted.vault.settings, idleLockMs: 0 } },
+  });
+
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    code: "vault-integrity-invalid",
+    issues: [{ path: "settings.idleLockMs", kind: "invalid-value" }],
+  });
+  expect(JSON.parse(await readFile(vaultPath, "utf8").catch(() => "null"))).toBeNull();
+});
+
+it("相同计数操作 id 只提交一次", async () => {
+  const activeService = await start();
+  service = activeService;
+  const submit = () =>
+    authorizedFetch(activeService, SYNC_SERVICE_PATHS.envelope, {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        [SYNC_COUNTER_OPERATION_HEADER]: "unlock-attempt-1",
+      },
+      body: JSON.stringify(baseEnvelope()),
+    });
+
+  const first = await submit();
+  expect(first.status).toBe(200);
+  const committed = await first.json();
+  const second = await submit();
+  expect(second.status).toBe(200);
+  expect(await second.json()).toEqual(committed);
+  expect(
+    JSON.parse(await readFile(path.join(userDataDir, "sync-state.json"), "utf8")),
+  ).toMatchObject({
+    syncRevision: 1,
+    counterOperationIds: ["unlock-attempt-1"],
+  });
+});
+
+it("拒绝空的计数操作 header 且不写入同步状态", async () => {
+  service = await start();
+  const response = await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope, {
+    method: "PUT",
+    headers: {
+      "content-type": "application/json",
+      [SYNC_COUNTER_OPERATION_HEADER]: "",
+    },
+    body: JSON.stringify(baseEnvelope()),
+  });
+
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    code: "invalid-envelope",
+    issues: [{ path: "counterOperationId", kind: "malformed" }],
+  });
+  expect(
+    JSON.parse(
+      await readFile(path.join(userDataDir, "sync-state.json"), "utf8").catch(() => "null"),
+    ),
+  ).toBeNull();
+});
+
+it("PUT 缺少协议版本 header 时返回明确的不兼容结果", async () => {
+  service = await start();
+  const response = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope), {
+    method: "PUT",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(baseEnvelope()),
+  });
+
+  expect(response.status).toBe(426);
+  expect(await response.json()).toEqual({
+    code: "protocol-incompatible",
+    supportedProtocolVersion: 3,
+    receivedProtocolVersion: 0,
+  });
+});
+
+it("零增量重置也记住操作 id，避免重放清除后来的失败计数", async () => {
+  const activeService = await start();
+  service = activeService;
+  expect((await putEnvelope(activeService, baseEnvelope())).status).toBe(200);
+  const reset = { ...baseEnvelope(), syncRevision: 1 };
+  const submitReset = () =>
+    authorizedFetch(activeService, SYNC_SERVICE_PATHS.envelope, {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        [SYNC_COUNTER_OPERATION_HEADER]: "reset-1",
+      },
+      body: JSON.stringify(reset),
+    });
+
+  expect((await submitReset()).status).toBe(200);
+  expect(
+    (
+      await putEnvelope(activeService, {
+        ...baseEnvelope(),
+        syncRevision: 1,
+        vault: { ...vault, masterFailCount: 1 },
+      })
+    ).status,
+  ).toBe(200);
+
+  const replay = await submitReset();
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toMatchObject({
+    syncRevision: 2,
+    vault: { masterFailCount: 1 },
   });
 });
 
@@ -362,6 +551,7 @@ it("两个客户端基于同一旧修订并发提交时只有一个成功，失�
     syncRevision: 1,
     authRevision: 0,
   });
+  await credentials.waitForWrites();
   expect((await readdir(userDataDir)).sort()).toEqual([
     "paired-clients.json",
     "sync-state.json",
@@ -421,7 +611,7 @@ it("WebSocket 事件流报告当前修订，并在提交后通知更新", async 
   await once(socket, "open");
 
   expect(await ready).toEqual({
-    protocolVersion: SYNC_PROTOCOL_VERSION,
+    protocolVersion: 3,
     type: "ready",
     syncRevision: 0,
     authRevision: 0,
@@ -432,7 +622,7 @@ it("WebSocket 事件流报告当前修订，并在提交后通知更新", async 
   expect(written.status).toBe(200);
 
   expect(await updated).toEqual({
-    protocolVersion: SYNC_PROTOCOL_VERSION,
+    protocolVersion: 3,
     type: "envelope-updated",
     syncRevision: 1,
     authRevision: 1,
@@ -442,7 +632,14 @@ it("WebSocket 事件流报告当前修订，并在提交后通知更新", async 
 
 it("Desktop 锁定时仍能同步加密快照，且服务不持有任何解密入口", async () => {
   const vaultStorage = createFileVaultStorage(vaultPath);
-  const host = createClientHost({ ...hostPorts(userDataDir), vaultStorage });
+  const envelopes = createFileEnvelopeStorage(
+    vaultStorage,
+    path.join(userDataDir, "sync-state.json"),
+  );
+  const host = createClientHost({
+    ...hostPorts(userDataDir),
+    vaultStorage: createSyncedVaultStorage({ storage: envelopes, vaultStorage }),
+  });
   await host.handle({ type: "hydrate" });
   expect((await host.handle({ type: "create-vault", input: onboarding })).ok).toBe(true);
   expect((await host.handle({ type: "lock" })).ok).toBe(true);
@@ -451,8 +648,8 @@ it("Desktop 锁定时仍能同步加密快照，且服务不持有任何解密�
 
   const current = await envelopeOf(await authorizedFetch(service, SYNC_SERVICE_PATHS.envelope));
   const encryptedPayload = {
-    iv: "ZXh0ZW5zaW9uLWl2",
-    ciphertext: "ZXh0ZW5zaW9uLWNpcGhlcnRleHQ",
+    iv: "AAAAAAAAAAAAAAAA",
+    ciphertext: "AAAAAAAAAAAAAAAAAAAAAA==",
   };
   const written = await putEnvelope(service, {
     ...current,
@@ -498,6 +695,26 @@ it("未配对、未知令牌和缺失令牌都无法读写同步资源", async (
   await expect(once(unauthenticatedSocket, "error")).resolves.toBeDefined();
 });
 
+it("拒绝非 Extension 来源的 HTTP 与 WebSocket 请求", async () => {
+  service = await start();
+
+  const response = await fetch(serviceUrl(service, SYNC_SERVICE_PATHS.envelope), {
+    headers: {
+      authorization: `Bearer ${token}`,
+      origin: "https://evil.example",
+      [SYNC_PROTOCOL_VERSION_HEADER]: String(SYNC_PROTOCOL_VERSION),
+    },
+  });
+  expect(response.status).toBe(403);
+  expect(await response.json()).toEqual({ code: "origin-not-allowed" });
+
+  const socket = new WebSocket(
+    `ws://127.0.0.1:${String(service.port)}${SYNC_SERVICE_PATHS.events}?token=${encodeURIComponent(token)}&${SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM}=${String(SYNC_PROTOCOL_VERSION)}`,
+    { origin: "https://evil.example" },
+  );
+  await expect(once(socket, "error")).resolves.toBeDefined();
+});
+
 it("拒绝未声明当前协议版本的 HTTP 与 WebSocket 客户端", async () => {
   service = await start();
 
@@ -507,7 +724,7 @@ it("拒绝未声明当前协议版本的 HTTP 与 WebSocket 客户端", async ()
   expect(response.status).toBe(426);
   expect(await response.json()).toEqual({
     code: "protocol-incompatible",
-    supportedProtocolVersion: SYNC_PROTOCOL_VERSION,
+    supportedProtocolVersion: 3,
     receivedProtocolVersion: 0,
   });
 

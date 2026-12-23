@@ -79,3 +79,35 @@ it("removes a new export when the write fails after the vault locks", async () =
   await expect(saving).rejects.toThrow("disk full");
   expect(contents).toBeUndefined();
 });
+
+it("removes a new export when the write fails while the session remains current", async () => {
+  let contents: string | undefined = "";
+
+  const saving = saveEntryFile(
+    '{"version":1,"entries":[]}\n',
+    {
+      isNew: true,
+      async open() {
+        return {
+          async write() {
+            throw new Error("disk full");
+          },
+          async close() {
+            throw new Error("cannot close a failed writer");
+          },
+          async abort() {},
+        };
+      },
+      async restore() {
+        contents = "";
+      },
+      async remove() {
+        contents = undefined;
+      },
+    },
+    () => true,
+  );
+
+  await expect(saving).rejects.toThrow("disk full");
+  expect(contents).toBeUndefined();
+});

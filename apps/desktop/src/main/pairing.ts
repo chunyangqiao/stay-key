@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
+import { createSerialQueue } from "@stay-key/core";
 import {
   PAIRING_CODE_ALPHABET,
   PAIRING_CODE_LENGTH,
@@ -9,7 +10,6 @@ import {
 } from "@stay-key/protocol";
 
 import { equalSecrets } from "./secure-equal";
-import { createSerialQueue } from "./serial-queue";
 
 import type { ClientCredentialStore, PairedClient } from "./client-credentials";
 import type { PairingError, PairingUnavailableError, SyncPairingResult } from "@stay-key/protocol";
@@ -18,16 +18,16 @@ import type { PairingState } from "@stay-key/ui/client";
 const MAX_PAIRING_CODE_ATTEMPTS = 5;
 const DEFAULT_PAIRED_CLIENT_NAME = "Chrome 扩展";
 
-export type PairingCode = {
+type PairingCode = {
   value: string;
   expiresAt: number;
 };
 
-export type CreatePairingCodeResult =
+type CreatePairingCodeResult =
   | { ok: true; code: PairingCode }
   | { ok: false; error: PairingUnavailableError };
 
-export type RedeemPairingResult =
+type RedeemPairingResult =
   | { ok: true; client: SyncPairingResult }
   | { ok: false; error: PairingError };
 
@@ -40,13 +40,14 @@ export type PairingManager = {
   revokeClient(clientId: string): Promise<boolean>;
   clientConnected(clientId: string): () => void;
   recordSync(clientId: string, revision: number): void;
+  getSyncRevision(clientId: string): number | undefined;
   setSyncRevision(revision: number | undefined): void;
   snapshot(): PairingState;
   subscribe(listener: () => void): () => void;
   subscribeRevocation(listener: (clientId: string) => void): () => void;
 };
 
-export type PairingManagerOptions = {
+type PairingManagerOptions = {
   credentials: ClientCredentialStore;
   now?: () => number;
   createId?: () => string;
@@ -84,6 +85,22 @@ export function createPairingManager(options: PairingManagerOptions): PairingMan
 
   function unavailable(): { ok: false; error: PairingUnavailableError } {
     return { ok: false, error: { code: "pairing-unavailable" } };
+  }
+
+  function updateClientMetadata(
+    clientId: string,
+    changes: Parameters<ClientCredentialStore["update"]>[1],
+    failureMessage: string,
+  ): void {
+    void (async () => {
+      try {
+        if (await credentials.update(clientId, changes)) {
+          notify();
+        }
+      } catch (error) {
+        console.error(failureMessage, error);
+      }
+    })();
   }
 
   return {
@@ -174,15 +191,11 @@ export function createPairingManager(options: PairingManagerOptions): PairingMan
     clientConnected(clientId) {
       connections.set(clientId, (connections.get(clientId) ?? 0) + 1);
       notify();
-      void (async () => {
-        try {
-          if (await credentials.update(clientId, { lastConnectedAt: now() })) {
-            notify();
-          }
-        } catch (error) {
-          console.error("Could not save paired client connection time.", error);
-        }
-      })();
+      updateClientMetadata(
+        clientId,
+        { lastConnectedAt: now() },
+        "Could not save paired client connection time.",
+      );
       return () => {
         const count = connections.get(clientId);
         if (count === undefined) {
@@ -197,10 +210,19 @@ export function createPairingManager(options: PairingManagerOptions): PairingMan
       };
     },
     recordSync(clientId, revision) {
-      if ((syncedRevisions.get(clientId) ?? -1) < revision) {
+      const advanced = (syncedRevisions.get(clientId) ?? -1) < revision;
+      if (advanced) {
         syncedRevisions.set(clientId, revision);
         notify();
       }
+      updateClientMetadata(
+        clientId,
+        { lastSyncedAt: now() },
+        "Could not save paired client synchronization time.",
+      );
+    },
+    getSyncRevision(clientId) {
+      return syncedRevisions.get(clientId);
     },
     setSyncRevision(revision) {
       if (syncRevision !== revision) {
@@ -228,11 +250,15 @@ export function createPairingManager(options: PairingManagerOptions): PairingMan
     },
     subscribe(listener) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     subscribeRevocation(listener) {
       revocationListeners.add(listener);
-      return () => revocationListeners.delete(listener);
+      return () => {
+        revocationListeners.delete(listener);
+      };
     },
   };
 }
@@ -241,7 +267,7 @@ function generatePairingCode(): string {
   const bytes = randomBytes(PAIRING_CODE_LENGTH);
   let code = "";
   for (const byte of bytes) {
-    code += PAIRING_CODE_ALPHABET[byte % PAIRING_CODE_ALPHABET.length];
+    code = `${code}${PAIRING_CODE_ALPHABET[byte % PAIRING_CODE_ALPHABET.length]}`;
   }
   return code;
 }

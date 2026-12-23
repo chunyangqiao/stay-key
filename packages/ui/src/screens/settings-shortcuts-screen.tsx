@@ -35,7 +35,7 @@ export function SettingsShortcutsScreen() {
         <SectionLabel>打开 Side Panel</SectionLabel>
         <div className="mt-2 flex items-center justify-between gap-3 border-y border-border py-2.5">
           <span className="text-micro text-muted-foreground">当前快捷键</span>
-          <kbd className="rounded-md border border-border bg-secondary px-2 py-0.5 font-mono text-micro font-medium tabular-nums text-foreground">
+          <kbd className="rounded-md border border-border bg-secondary px-2 py-0.5 text-micro font-medium tabular-nums text-foreground">
             {!loaded ? "读取中…" : shortcut ? shortcut : "未设置"}
           </kbd>
         </div>

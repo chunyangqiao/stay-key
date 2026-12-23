@@ -5,6 +5,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./icons/*": "./icons/*"
+    "./icons/*": "./icons/*",
+    "./fonts/*": "./fonts/*"
   }
 }

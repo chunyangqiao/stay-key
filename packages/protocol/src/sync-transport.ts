@@ -3,7 +3,14 @@ import { z } from "zod";
 import { SYNC_PROTOCOL_VERSION, SYNC_SERVICE_PATHS } from "./constants.mjs";
 import { authRevisionSchema, syncRevisionSchema } from "./sync-revision";
 
-export { SYNC_SERVICE_HOST, SYNC_SERVICE_PATHS, SYNC_SERVICE_PORT } from "./constants.mjs";
+export {
+  SYNC_COUNTER_OPERATION_HEADER,
+  SYNC_RESET_AUTH_REVISION_HEADER,
+  SYNC_RESET_REVISION_HEADER,
+  SYNC_SERVICE_HOST,
+  SYNC_SERVICE_PATHS,
+  SYNC_SERVICE_PORT,
+} from "./constants.mjs";
 
 export const SYNC_WEBSOCKET_TOKEN_PARAM = "token";
 export const SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM = "protocolVersion";
@@ -18,7 +25,7 @@ export type SyncServiceHealth = {
   protocolVersion: typeof SYNC_PROTOCOL_VERSION;
 };
 
-export const syncEventSchema = z
+const syncEventSchema = z
   .object({
     protocolVersion: z.literal(SYNC_PROTOCOL_VERSION),
     type: z.enum(["ready", "envelope-updated", "vault-reset"]),

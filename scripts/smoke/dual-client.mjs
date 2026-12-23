@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { constants } from "node:fs";
 import { access, cp, mkdir, readdir, readFile, stat, symlink } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { SYNC_SERVICE_HOST, SYNC_SERVICE_PORT } from "@stay-key/protocol/constants";
 
-import { legacyVaultV1 } from "../../packages/core/tests/v1-vault.fixture.ts";
 import {
   CdpConnection,
   clickButton,
@@ -24,6 +24,14 @@ import {
   waitForText,
 } from "./browser.mjs";
 import { checkClipboard, checkEntryFiles, unlockKeyring } from "./native.mjs";
+
+const requireFromExtension = createRequire(
+  new URL("../../apps/extension/package.json", import.meta.url),
+);
+const fixtureUrl = pathToFileURL(
+  requireFromExtension.resolve("@stay-key/core/tests/v1-vault.fixture"),
+).href;
+const { legacyVaultV1 } = await import(fixtureUrl);
 
 const directory = process.argv[2];
 assert(

@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { createSerialQueue, vaultFingerprint } from "@stay-key/core";
 import {
   SYNC_PROTOCOL_VERSION,
   SYNC_PROTOCOL_VERSION_HEADER,
@@ -18,12 +19,12 @@ import { createFileClientCredentialStore } from "@/main/client-credentials";
 import { createFileEnvelopeStorage } from "@/main/envelope-storage";
 import { createMigrationManager } from "@/main/migration";
 import { createPairingManager } from "@/main/pairing";
-import { createSerialQueue } from "@/main/serial-queue";
 import { startSyncService } from "@/main/sync-service";
 import { createFileVaultStorage } from "@/main/vault-storage";
 
 import { createTestProtector } from "./helpers";
 
+import type { EnvelopeStorage } from "@/main/envelope-storage";
 import type { MigrationManager } from "@/main/migration";
 import type { PairingManager } from "@/main/pairing";
 import type { SyncService } from "@/main/sync-service";
@@ -62,6 +63,7 @@ let service: SyncService | undefined;
 let migrations: MigrationManager;
 let pairing: PairingManager;
 let token: string;
+let storage: EnvelopeStorage;
 
 beforeEach(async () => {
   dir = await mkdtemp(path.join(tmpdir(), "stay-key-sync-migration-"));
@@ -90,7 +92,7 @@ async function start(serialize = createSerialQueue()): Promise<SyncService> {
   }
   token = redeemed.client.token;
 
-  const storage = createFileEnvelopeStorage(
+  storage = createFileEnvelopeStorage(
     createFileVaultStorage(path.join(dir, "vault.json")),
     path.join(dir, "sync-state.json"),
   );
@@ -138,7 +140,11 @@ function status(migrationId: string): Promise<Response> {
 }
 
 async function stage(): Promise<string> {
-  const response = await submit({ protocolVersion: SYNC_PROTOCOL_VERSION, vault });
+  const response = await submit({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    fingerprint: vaultFingerprint(vault),
+    vault,
+  });
   const body = await response.text();
   expect(response.status, body).toBe(202);
   const parsed = JSON.parse(body) as { migrationId: string; status: string };
@@ -155,7 +161,7 @@ it("stages an authenticated encrypted vault and reports committed only after con
     status: "pending",
   });
 
-  expect(await migrations.resolve("adopt-extension")).toMatchObject({
+  expect(await migrations.resolve("adopt-extension", () => true)).toMatchObject({
     ok: true,
     status: { status: "committed", source: "extension", syncRevision: 1, authRevision: 1 },
   });
@@ -170,10 +176,24 @@ it("stages an authenticated encrypted vault and reports committed only after con
   expect(migrations.snapshot()).toBeUndefined();
 });
 
+it("does not replay a committed migration result after a whole-vault reset", async () => {
+  service = await start();
+  const migrationId = await stage();
+  await migrations.resolve("adopt-extension", () => true);
+  await storage.reset();
+
+  const response = await status(migrationId);
+  expect(response.status).toBe(404);
+  expect(await response.json()).toEqual({ code: "migration-not-found" });
+});
+
 it("rejects unauthenticated migration requests and unknown migration ids", async () => {
   service = await start();
 
-  const unauthenticated = await submit({ protocolVersion: SYNC_PROTOCOL_VERSION, vault }, false);
+  const unauthenticated = await submit(
+    { protocolVersion: SYNC_PROTOCOL_VERSION, fingerprint: vaultFingerprint(vault), vault },
+    false,
+  );
   expect(unauthenticated.status).toBe(401);
   expect(await unauthenticated.json()).toEqual({ code: "not-paired" });
 
@@ -212,7 +232,11 @@ it("rejects a migration queued behind revocation without occupying the pending s
   const stagingQueued = new Promise<void>((resolve) => {
     markQueued = resolve;
   });
-  const submission = submit({ protocolVersion: SYNC_PROTOCOL_VERSION, vault });
+  const submission = submit({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    fingerprint: vaultFingerprint(vault),
+    vault,
+  });
   await stagingQueued;
   releaseRevocation();
   await expect(revocation).resolves.toBe(true);
@@ -241,6 +265,10 @@ it("rejects corrupted, unknown-field, and incompatible migration payloads withou
 
   const corrupted = await submit({
     protocolVersion: SYNC_PROTOCOL_VERSION,
+    fingerprint: vaultFingerprint({
+      ...vault,
+      payload: { ...vault.payload, ciphertext: "not base64!" },
+    }),
     vault: { ...vault, payload: { ...vault.payload, ciphertext: "not base64!" } },
   });
   expect(corrupted.status).toBe(400);
@@ -251,6 +279,7 @@ it("rejects corrupted, unknown-field, and incompatible migration payloads withou
 
   const unknownField = await submit({
     protocolVersion: SYNC_PROTOCOL_VERSION,
+    fingerprint: vaultFingerprint(vault),
     vault: { ...vault, entries: [{ password: "hunter2" }] },
   });
   expect(unknownField.status).toBe(400);
@@ -261,12 +290,16 @@ it("rejects corrupted, unknown-field, and incompatible migration payloads withou
   });
   expect(unknownBody).not.toContain("hunter2");
 
-  const incompatible = await submit({ protocolVersion: SYNC_PROTOCOL_VERSION + 1, vault });
+  const incompatible = await submit({
+    protocolVersion: SYNC_PROTOCOL_VERSION + 1,
+    fingerprint: vaultFingerprint(vault),
+    vault,
+  });
   expect(incompatible.status).toBe(426);
   expect(await incompatible.json()).toEqual({
     code: "protocol-incompatible",
-    supportedProtocolVersion: SYNC_PROTOCOL_VERSION,
-    receivedProtocolVersion: SYNC_PROTOCOL_VERSION + 1,
+    supportedProtocolVersion: 3,
+    receivedProtocolVersion: 4,
   });
 
   expect(migrations.snapshot()).toBeUndefined();
@@ -282,7 +315,7 @@ it("notifies connected clients when a migration becomes authoritative", async ()
   });
   await once(socket, "open");
   expect(await ready).toEqual({
-    protocolVersion: SYNC_PROTOCOL_VERSION,
+    protocolVersion: 3,
     type: "ready",
     syncRevision: 0,
     authRevision: 0,
@@ -292,10 +325,10 @@ it("notifies connected clients when a migration becomes authoritative", async ()
     socket.once("message", (data) => resolve(JSON.parse(data.toString())));
   });
   await stage();
-  await migrations.resolve("adopt-extension");
+  await migrations.resolve("adopt-extension", () => true);
 
   expect(await updated).toEqual({
-    protocolVersion: SYNC_PROTOCOL_VERSION,
+    protocolVersion: 3,
     type: "envelope-updated",
     syncRevision: 1,
     authRevision: 1,

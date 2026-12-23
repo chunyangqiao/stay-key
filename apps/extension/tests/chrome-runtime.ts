@@ -16,16 +16,28 @@ export function createLocalVault(
   return createVaultService(chromeVaultStorage).createVault(input);
 }
 
-export function installRuntime() {
+export function installRuntime(
+  options: {
+    queryTabs?: () => Promise<Array<{ url: string }>>;
+  } = {},
+) {
   vi.resetModules();
   const listeners = new Set<MessageListener>();
   let local: Record<string, unknown> = {};
   let session: Record<string, unknown> = {};
+  let offscreenOpen = false;
+  const writeClipboard = vi.fn(() => true);
   vi.stubGlobal("navigator", {
     clipboard: { writeText: vi.fn(async () => undefined), readText: vi.fn(async () => "") },
     locks: createWebLocksStub(),
   });
   vi.stubGlobal("chrome", {
+    offscreen: {
+      Reason: { CLIPBOARD: "CLIPBOARD" },
+      createDocument: async () => {
+        offscreenOpen = true;
+      },
+    },
     storage: {
       local: {
         get: async () => local,
@@ -48,18 +60,31 @@ export function installRuntime() {
       },
     },
     tabs: {
-      query: async () => [{ url: "https://www.example.com/login" }],
+      query: options.queryTabs ?? (async () => [{ url: "https://www.example.com/login" }]),
       onActivated: { addListener: () => undefined },
       onUpdated: { addListener: () => undefined },
     },
     runtime: {
+      ContextType: { OFFSCREEN_DOCUMENT: "OFFSCREEN_DOCUMENT" },
       getManifest: () => ({ version: "0.2.0", version_name: "0.2.0" }),
+      getURL: (path: string) => `chrome-extension://test/${path}`,
+      getContexts: async () => (offscreenOpen ? [{}] : []),
       onMessage: {
         addListener: (next: MessageListener) => listeners.add(next),
         removeListener: (next: MessageListener) => listeners.delete(next),
       },
       sendMessage: (message: unknown) =>
         new Promise((resolve, reject) => {
+          if (
+            offscreenOpen &&
+            typeof message === "object" &&
+            message !== null &&
+            "target" in message &&
+            message.target === "offscreen-clipboard"
+          ) {
+            resolve(writeClipboard());
+            return;
+          }
           let handled = false;
           for (const listener of listeners) {
             handled = listener(message, {}, resolve) || handled;
@@ -70,7 +95,16 @@ export function installRuntime() {
         }),
     },
   });
-  return { local: () => local, session: () => session };
+  return {
+    local: () => local,
+    session: () => session,
+    writeClipboard,
+    emit(message: unknown) {
+      for (const listener of listeners) {
+        listener(message, {}, () => undefined);
+      }
+    },
+  };
 }
 
 export async function connectClient(serviceUrl: string) {

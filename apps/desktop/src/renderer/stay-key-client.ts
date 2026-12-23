@@ -1,9 +1,5 @@
-import {
-  createInitialState,
-  type StayKeyClient,
-  type StayKeyState,
-  type UnlockOutcome,
-} from "@stay-key/ui/client";
+import { watchClientActivity } from "@stay-key/ui/activity";
+import { createInitialState } from "@stay-key/ui/client";
 import {
   createPairingCodeResultSchema,
   stayKeyAppInfoSchema,
@@ -12,14 +8,16 @@ import {
   unlockOutcomeSchema,
 } from "@stay-key/ui/client-schema";
 
-import type { ClientRequest, ClientResult, StayKeyBridge } from "@/shared/client-messages";
-import type { CreatePairingCodeResult } from "@stay-key/ui/client";
+import type { ClientRequest, StayKeyBridge } from "@/shared/client-messages";
+import type { StayKeyClient, StayKeyState } from "@stay-key/ui/client";
 
 export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient {
   let state: StayKeyState = createInitialState({
     version: "",
     brandIconUrl: "",
     smallIconUrl: "",
+    supportsCurrentSite: false,
+    supportsShortcuts: false,
   });
   const listeners = new Set<() => void>();
   let revision = 0;
@@ -35,10 +33,7 @@ export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient
     }
   }
 
-  async function send<T extends ClientResult>(
-    request: ClientRequest,
-    publishResponse = true,
-  ): Promise<T | undefined> {
+  async function send(request: ClientRequest, publishResponse = true) {
     const response = stayKeyClientResponseSchema.parse(await bridge.request(request));
     if (!response.ok) {
       throw new Error(response.error);
@@ -46,7 +41,7 @@ export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient
     if (publishResponse) {
       publish(response.state, response.revision);
     }
-    return response.result as T | undefined;
+    return response.result;
   }
 
   bridge.onState((payload) => {
@@ -60,7 +55,9 @@ export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient
     getSnapshot: () => state,
     subscribe(listener) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     async hydrate() {
       await send({ type: "hydrate" });
@@ -69,61 +66,45 @@ export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient
       await send({ type: "create-vault", input });
     },
     async unlockWithPin(pin) {
-      const result = await send<UnlockOutcome>({ type: "unlock-pin", pin });
+      const result = await send({ type: "unlock-pin", pin });
       return result ? unlockOutcomeSchema.parse(result) : { ok: false, reason: "stale-session" };
     },
     async unlockWithRecoveryAnswer(answer) {
-      const result = await send<UnlockOutcome>({ type: "unlock-recovery", answer });
+      const result = await send({ type: "unlock-recovery", answer });
       return result ? unlockOutcomeSchema.parse(result) : { ok: false, reason: "stale-session" };
     },
     async lock() {
       await send({ type: "lock" });
     },
     async touchActivity() {
-      return (await send<boolean>({ type: "touch-activity" }, false)) === true;
+      return (await send({ type: "touch-activity" }, false)) === true;
     },
     async checkIdleLock() {
-      return (await send<boolean>({ type: "check-idle-lock" }, false)) === true;
+      return (await send({ type: "check-idle-lock" }, false)) === true;
     },
     watchActivity(listener) {
-      const events = ["pointerdown", "keydown", "scroll", "input"] as const;
-      let lastActivityAt = 0;
-      const onActivity = () => {
-        const now = Date.now();
-        if (now - lastActivityAt < 1_000) {
-          return;
-        }
-        lastActivityAt = now;
-        listener();
-      };
-      for (const event of events) {
-        window.addEventListener(event, onActivity, { passive: true });
-      }
-      return () => {
-        for (const event of events) {
-          window.removeEventListener(event, onActivity);
-        }
-      };
+      return watchClientActivity(listener, window);
     },
     async saveEntries(entries, sessionId, baseEntries) {
-      return (
-        (await send<boolean>({ type: "save-entries", entries, sessionId, baseEntries })) === true
-      );
+      return (await send({ type: "save-entries", entries, sessionId, baseEntries })) === true;
     },
     async updateSettings(partial) {
-      return (await send<boolean>({ type: "update-settings", partial })) === true;
+      return (await send({ type: "update-settings", partial })) === true;
     },
     async resetPin(pin) {
-      return (await send<boolean>({ type: "reset-pin", pin })) === true;
+      return (await send({ type: "reset-pin", pin })) === true;
     },
     async resetVault(sessionId) {
-      return (await send<boolean>({ type: "reset-vault", sessionId })) === true;
+      return (await send({ type: "reset-vault", sessionId })) === true;
     },
     async updateRecoveryCredentials(question, answer) {
-      return (await send<boolean>({ type: "update-recovery", question, answer })) === true;
+      return (await send({ type: "update-recovery", question, answer })) === true;
+    },
+    async authorizeMigration() {
+      await send({ type: "authorize-migration" });
     },
     async createPairingCode() {
-      const result = await send<CreatePairingCodeResult>({ type: "create-pairing-code" });
+      const result = await send({ type: "create-pairing-code" });
       if (!result) {
         throw new Error("无法生成配对码");
       }
@@ -136,34 +117,35 @@ export function createDesktopStayKeyClient(bridge: StayKeyBridge): StayKeyClient
       await send({ type: "revoke-paired-client", clientId, sessionId });
     },
     async resolveMigration(decision) {
-      return (await send<boolean>({ type: "resolve-migration", decision })) === true;
+      return (await send({ type: "resolve-migration", decision })) === true;
     },
     async isAuthorized(sessionId) {
-      return (await send<boolean>({ type: "is-authorized", sessionId }, false)) === true;
+      return (await send({ type: "is-authorized", sessionId }, false)) === true;
     },
     async copyText(value) {
       await send({ type: "copy-text", value }, false);
     },
     async getActiveHost() {
-      const host = await send<string>({ type: "get-active-host" });
+      const host = await send({ type: "get-active-host" });
       return typeof host === "string" ? host : undefined;
     },
     async readEntryFile(sessionId) {
-      return send<string>({ type: "read-entry-file", sessionId }, false);
+      const contents = await send({ type: "read-entry-file", sessionId }, false);
+      return typeof contents === "string" ? contents : undefined;
     },
     async writeEntryFile(sessionId) {
-      return (await send<boolean>({ type: "write-entry-file", sessionId }, false)) === true;
+      return (await send({ type: "write-entry-file", sessionId }, false)) === true;
     },
     async getAppInfo() {
       const info = await send({ type: "get-app-info" }, false);
       return info ? stayKeyAppInfoSchema.parse(info) : state.appInfo;
     },
     async getActionShortcut() {
-      const shortcut = await send<string>({ type: "get-action-shortcut" }, false);
+      const shortcut = await send({ type: "get-action-shortcut" }, false);
       return typeof shortcut === "string" ? shortcut : undefined;
     },
     async openShortcutsPage() {
-      return (await send<boolean>({ type: "open-shortcuts" }, false)) === true;
+      return (await send({ type: "open-shortcuts" }, false)) === true;
     },
     async openExternalUrl(url) {
       await send({ type: "open-url", url }, false);

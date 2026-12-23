@@ -2,8 +2,9 @@ import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { createVaultService } from "@stay-key/core";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { createSerialQueue, createVaultService } from "@stay-key/core";
+import { SYNC_PROTOCOL_VERSION } from "@stay-key/protocol";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { writeFileAtomic } from "@/main/atomic-file";
 import { createFileClientCredentialStore } from "@/main/client-credentials";
@@ -12,20 +13,14 @@ import { createFileEnvelopeStorage } from "@/main/envelope-storage";
 import { createMigrationManager } from "@/main/migration";
 import { createPairingManager } from "@/main/pairing";
 import { createPreferencesStorage } from "@/main/preferences-storage";
-import { createSerialQueue } from "@/main/serial-queue";
 import { createMemorySessionStorage } from "@/main/session-storage";
+import { createSyncedVaultStorage } from "@/main/synced-vault-storage";
 import { createFileVaultStorage } from "@/main/vault-storage";
 
-import { createTestProtector } from "./helpers";
+import { createTestProtector, onboarding } from "./helpers";
 
 import type { ClientHost } from "@/main/client-host";
 import type { ClientEvent } from "@/shared/client-messages";
-
-const onboarding = {
-  pin: "123456",
-  recoveryQuestion: "第一只宠物的名字",
-  recoveryAnswer: "Mochi the cat",
-};
 
 let userDataDir: string;
 let vaultFile: string;
@@ -60,6 +55,8 @@ function fakePorts(now?: () => number, file = vaultFile) {
         version: "0.2.0",
         brandIconUrl: "file:///app/icon128.png",
         smallIconUrl: "file:///app/icon48.png",
+        supportsCurrentSite: false,
+        supportsShortcuts: false,
       }),
       openExternalUrl: async (url: string) => {
         opened.push(url);
@@ -207,6 +204,68 @@ it("创建保险库后即解锁，重启的 Desktop 读到同一保险库但保�
     },
   });
 });
+
+it("hydrate 在读取保险库前恢复未完成的首次写入", async () => {
+  const { ports } = fakePorts();
+  const creator = createClientHost(ports);
+  await creator.handle({ type: "create-vault", input: onboarding });
+  const vault = JSON.parse(await readFile(vaultFile, "utf8"));
+  await rm(vaultFile);
+  const statePath = path.join(userDataDir, "sync-state.json");
+  await writeFileAtomic(
+    `${statePath}.transaction`,
+    JSON.stringify({
+      type: "write",
+      envelope: {
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        syncRevision: 2,
+        authRevision: 1,
+        vault,
+      },
+    }),
+  );
+  const vaultStorage = createFileVaultStorage(vaultFile);
+  const envelopes = createFileEnvelopeStorage(vaultStorage, statePath);
+  const restarted = createClientHost({
+    ...restartedPorts(ports),
+    vaultStorage: createSyncedVaultStorage({ storage: envelopes, vaultStorage }),
+    envelopes,
+  });
+
+  expect(await restarted.handle({ type: "hydrate" })).toMatchObject({
+    ok: true,
+    state: { hasVault: true, unlocked: false },
+  });
+  expect(JSON.parse(await readFile(vaultFile, "utf8"))).toEqual(vault);
+});
+
+it("hydrate 在读取旧保险库前恢复未完成的整库重置", async () => {
+  const { ports } = fakePorts();
+  const { host } = await unlockedHost(ports);
+  await host.handle({ type: "lock" });
+  const statePath = path.join(userDataDir, "sync-state.json");
+  await writeFileAtomic(
+    `${statePath}.transaction`,
+    JSON.stringify({
+      type: "reset",
+      state: { syncRevision: 2, authRevision: 2, reset: true },
+    }),
+  );
+  const vaultStorage = createFileVaultStorage(vaultFile);
+  const envelopes = createFileEnvelopeStorage(vaultStorage, statePath);
+  const restarted = createClientHost({
+    ...restartedPorts(ports),
+    vaultStorage: createSyncedVaultStorage({ storage: envelopes, vaultStorage }),
+    envelopes,
+  });
+
+  expect(await restarted.handle({ type: "hydrate" })).toMatchObject({
+    ok: true,
+    state: { hasVault: false, unlocked: false },
+  });
+  await expect(readFile(vaultFile, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+});
+
 const entry = {
   id: "entry-1",
   host: "example.com",
@@ -423,6 +482,21 @@ it("整库重置要求当前解锁会话，成功后磁盘与重启状态都不�
   });
 });
 
+it("整库重置清理 Desktop 迁移归档", async () => {
+  const { ports } = fakePorts();
+  const clearMigrationArchives = vi.fn(async () => undefined);
+  const host = createClientHost({ ...ports, clearMigrationArchives });
+  const created = await host.handle({ type: "create-vault", input: onboarding });
+  if (!created.ok || created.state.sessionId === undefined) {
+    throw new Error("expected an unlocked session");
+  }
+
+  expect(
+    await host.handle({ type: "reset-vault", sessionId: created.state.sessionId }),
+  ).toMatchObject({ ok: true, result: true });
+  expect(clearMigrationArchives).toHaveBeenCalledOnce();
+});
+
 it("解锁会话只存在于进程内存，磁盘上没有明文秘密", async () => {
   const { ports } = fakePorts();
   const { host, sessionId } = await unlockedHost(ports);
@@ -590,7 +664,38 @@ it("上次页面只接受应用内路径，重启后可读回且不触碰保险�
   expect(await resultOf(restarted, { type: "get-last-page" })).toBe("/settings");
 });
 
-it("生成配对码要求解锁，授权后广播客户端列表，锁定时清空待用配对码", async () => {
+it("无保险库 Desktop 显式授权迁移后才能生成配对码", async () => {
+  const { ports } = fakePorts();
+  const credentials = createFileClientCredentialStore(
+    path.join(userDataDir, "paired-clients.json"),
+    createTestProtector(),
+  );
+  const pairing = createPairingManager({ credentials, createCode: () => "ABCD2345" });
+  const host = createClientHost({ ...ports, pairing });
+
+  await host.handle({ type: "hydrate" });
+
+  expect(await host.handle({ type: "create-pairing-code" })).toEqual({
+    ok: false,
+    error: "请先授权迁移",
+  });
+  expect(await host.handle({ type: "authorize-migration" })).toMatchObject({
+    ok: true,
+    state: { hasVault: false, unlocked: false, migrationAuthorized: true },
+  });
+  expect(await host.handle({ type: "create-pairing-code" })).toMatchObject({
+    ok: true,
+    result: { ok: true, code: { value: "ABCD2345" } },
+  });
+
+  await host.handle({ type: "lock" });
+  expect(await host.handle({ type: "create-pairing-code" })).toEqual({
+    ok: false,
+    error: "请先授权迁移",
+  });
+});
+
+it("创建保险库后可配对，已有保险库仍要求解锁并授权客户端", async () => {
   const { ports } = fakePorts();
   const credentials = createFileClientCredentialStore(
     path.join(userDataDir, "paired-clients.json"),
@@ -604,14 +709,28 @@ it("生成配对码要求解锁，授权后广播客户端列表，锁定时清�
   await host.handle({ type: "hydrate" });
   expect(await host.handle({ type: "create-pairing-code" })).toEqual({
     ok: false,
-    error: "请先解锁保险库",
+    error: "请先授权迁移",
   });
-
   const created = await host.handle({ type: "create-vault", input: onboarding });
   expect(created).toMatchObject({
     ok: true,
-    state: { pairing: { credentialStorageAvailable: true, code: undefined, clients: [] } },
+    state: { pairing: { credentialStorageAvailable: true, clients: [] } },
   });
+  expect(await host.handle({ type: "authorize-migration" })).toEqual({
+    ok: false,
+    error: "请通过设置管理配对",
+  });
+  expect(await host.handle({ type: "create-pairing-code" })).toMatchObject({
+    ok: true,
+    result: { ok: true, code: { value: "ABCD2345" } },
+  });
+
+  await host.handle({ type: "lock" });
+  expect(await host.handle({ type: "create-pairing-code" })).toEqual({
+    ok: false,
+    error: "请先解锁保险库",
+  });
+  await host.handle({ type: "unlock-pin", pin: onboarding.pin });
 
   expect(await host.handle({ type: "create-pairing-code" })).toMatchObject({
     ok: true,
@@ -672,13 +791,15 @@ it("整库重置取消待确认迁移，旧扩展保险库不会重新成为权�
       ),
     createId: () => "m-1",
   });
+  const syncedStorage = createSyncedVaultStorage({ storage, vaultStorage: ports.vaultStorage });
   const host = createClientHost({
     ...ports,
+    vaultStorage: syncedStorage,
     envelopes: storage,
     migrations,
     serializeVault: serialize,
   });
-  const created = await createVaultService(ports.vaultStorage).createVault(onboarding);
+  const created = await createVaultService(syncedStorage).createVault(onboarding);
   await migrations.stage(
     { clientId: "client-1", clientName: "工作资料", vault: created.vault },
     () => true,
@@ -713,8 +834,15 @@ it("迁移需在解锁的 Desktop 上确认，采用扩展保险库后清除当�
       ),
     createId: () => "m-1",
   });
-  const host = createClientHost({ ...ports, migrations });
-  const created = await createVaultService(ports.vaultStorage).createVault(onboarding);
+  const syncedStorage = createSyncedVaultStorage({ storage, vaultStorage: ports.vaultStorage });
+  const host = createClientHost({
+    ...ports,
+    vaultStorage: syncedStorage,
+    envelopes: storage,
+    migrations,
+    serializeVault: serialize,
+  });
+  const created = await createVaultService(syncedStorage).createVault(onboarding);
   await migrations.stage(
     {
       clientId: "client-1",
@@ -765,4 +893,71 @@ it("迁移需在解锁的 Desktop 上确认，采用扩展保险库后清除当�
   expect(
     JSON.parse(await readFile(path.join(userDataDir, "vault.before-migration-m-1.json"), "utf8")),
   ).toEqual(created.vault);
+});
+
+it("无保险库 Desktop 可采用扩展保险库并立即进入锁定状态", async () => {
+  const { ports } = fakePorts();
+  const extensionVault = await createVaultService(
+    createFileVaultStorage(path.join(userDataDir, "extension-vault.json")),
+  ).createVault(onboarding);
+  const storage = createFileEnvelopeStorage(
+    ports.vaultStorage,
+    path.join(userDataDir, "sync-state.json"),
+  );
+  const serialize = createSerialQueue();
+  const migrations = createMigrationManager({
+    storage,
+    serialize,
+    retainVault: async () => undefined,
+    createId: () => "m-1",
+  });
+  const syncedStorage = createSyncedVaultStorage({ storage, vaultStorage: ports.vaultStorage });
+  const host = createClientHost({
+    ...ports,
+    vaultStorage: syncedStorage,
+    envelopes: storage,
+    migrations,
+    serializeVault: serialize,
+  });
+  await host.handle({ type: "hydrate" });
+  await migrations.stage(
+    { clientId: "client-1", clientName: "工作资料", vault: extensionVault.vault },
+    () => true,
+  );
+  expect(await host.handle({ type: "resolve-migration", decision: "adopt-extension" })).toEqual({
+    ok: false,
+    error: "请先授权迁移",
+  });
+
+  await host.handle({ type: "authorize-migration" });
+
+  expect(
+    await host.handle({ type: "resolve-migration", decision: "adopt-extension" }),
+  ).toMatchObject({
+    ok: true,
+    result: true,
+    state: { hasVault: true, unlocked: false, migrationAuthorized: false, entries: [] },
+  });
+  await expect(host.handle({ type: "unlock-pin", pin: onboarding.pin })).resolves.toMatchObject({
+    ok: true,
+    result: { ok: true },
+  });
+});
+
+it("已有保险库时，水合前不能生成配对码", async () => {
+  const { ports } = fakePorts();
+  await createVaultService(ports.vaultStorage).createVault(onboarding);
+  const credentials = createFileClientCredentialStore(
+    path.join(userDataDir, "paired-clients.json"),
+    createTestProtector(),
+  );
+  const host = createClientHost({
+    ...ports,
+    pairing: createPairingManager({ credentials }),
+  });
+
+  expect(await host.handle({ type: "create-pairing-code" })).toEqual({
+    ok: false,
+    error: "请先解锁保险库",
+  });
 });

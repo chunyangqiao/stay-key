@@ -64,7 +64,7 @@ export function RecoveryQuestionScreen() {
       <ScreenBody className="relative flex flex-col px-4 pt-7 pb-10">
         <button
           type="button"
-          className="mb-3 flex items-center gap-1 text-left text-title font-semibold text-foreground"
+          className="mb-3 flex items-center gap-1 text-left text-sm font-medium text-foreground"
           onClick={() => void navigate(panelPaths.setupPin)}
         >
           <span aria-hidden className="text-lg leading-none">
@@ -107,7 +107,7 @@ export function RecoveryQuestionScreen() {
           </div>
         </div>
 
-        <div className="mt-5 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2.5">
+        <div className="mt-5 rounded-xl border border-border bg-muted px-3 py-2.5">
           <p className="text-meta leading-5 text-foreground">
             ⚠️ 警告：该答案是您的第二把密钥，请妥善保存
           </p>

@@ -57,7 +57,7 @@ export function ResetPinScreen() {
     <Screen>
       <BrandHeader />
       <ScreenBody className="px-4 pt-7 pb-8">
-        <h2 className="text-title font-semibold text-foreground">设置新的 PIN 码</h2>
+        <h2 className="text-title font-normal text-foreground">设置新的 PIN 码</h2>
         <p className="mt-2 text-sm leading-5 text-muted-foreground">
           验证通过。请设置新的 6 位数字 PIN 码。
         </p>

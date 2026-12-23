@@ -3,7 +3,7 @@ import { stageDefaultAppPath } from "@stay-key/ui/paths";
 import type { StayKeyBridge } from "@/shared/client-messages";
 import type { StayKeyClient } from "@stay-key/ui/client";
 
-export type LastPagePreference = {
+type LastPagePreference = {
   load(): Promise<void>;
   restoreOnUnlock(client: StayKeyClient): () => void;
   onAppPathChange(path: string): void;

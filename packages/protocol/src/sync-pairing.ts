@@ -21,8 +21,6 @@ export const syncPairingRequestSchema = z
   })
   .strict();
 
-export type SyncPairingRequest = z.infer<typeof syncPairingRequestSchema>;
-
 export type SyncPairingResult = {
   clientId: string;
   clientName: string;

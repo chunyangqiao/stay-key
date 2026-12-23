@@ -4,7 +4,7 @@ import type { WindowBounds } from "./preferences-storage";
 
 export function createMainWindow(
   preloadFile: string,
-  options: { bounds?: WindowBounds; onBoundsChange?: (bounds: WindowBounds) => void } = {},
+  options: { bounds?: WindowBounds; onBoundsChange?: (bounds: WindowBounds) => void },
 ): BrowserWindow {
   const mainWindow = new BrowserWindow({
     width: 480,

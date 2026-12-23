@@ -16,15 +16,7 @@ export const clipboardClearOptionsMs = [
   { value: 60 * 1000, label: "60 秒" },
 ] as const;
 
-export const themeOptions = [
-  { value: "light", label: "浅色" },
-  { value: "dark", label: "深色" },
-  { value: "system", label: "跟随系统" },
-] as const;
-
-export type ThemePreference = (typeof themeOptions)[number]["value"];
-
-export type DisplaySettings = Partial<
+type DisplaySettings = Partial<
   Pick<VaultSettings, "listMaskEnabled" | "currentSiteSegmentEnabled">
 >;
 

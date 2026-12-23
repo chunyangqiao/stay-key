@@ -1,12 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import {
-  SYNC_PROTOCOL_VERSION,
-  parseSyncMigrationRequest,
-  parseSyncMigrationStatusResponse,
-} from "../src";
+import { parseSyncMigrationRequest, parseSyncMigrationStatusResponse } from "../src";
 
 import type { PersistedVault } from "@stay-key/core";
+
+const VAULT_FINGERPRINT = "de784ead6be039b9";
 
 const vault: PersistedVault = {
   version: 1,
@@ -39,19 +37,41 @@ const vault: PersistedVault = {
 describe("sync migration protocol", () => {
   it("accepts the complete encrypted v1 vault and nothing else", () => {
     const parsed = parseSyncMigrationRequest({
-      protocolVersion: SYNC_PROTOCOL_VERSION,
+      protocolVersion: 3,
+      fingerprint: VAULT_FINGERPRINT,
       vault,
     });
 
     expect(parsed).toEqual({
       ok: true,
-      request: { protocolVersion: SYNC_PROTOCOL_VERSION, vault },
+      request: {
+        protocolVersion: 3,
+        fingerprint: VAULT_FINGERPRINT,
+        vault,
+      },
+    });
+  });
+
+  it("rejects a vault whose bytes changed during transfer", () => {
+    expect(
+      parseSyncMigrationRequest({
+        protocolVersion: 3,
+        fingerprint: VAULT_FINGERPRINT,
+        vault: { ...vault, recoveryQuestion: "Changed in transit" },
+      }),
+    ).toEqual({
+      ok: false,
+      error: {
+        code: "invalid-envelope",
+        issues: [{ path: "fingerprint", kind: "malformed" }],
+      },
     });
   });
 
   it("rejects plaintext entry fields, unknown envelope fields, and missing versions", () => {
     const withEntries = parseSyncMigrationRequest({
-      protocolVersion: SYNC_PROTOCOL_VERSION,
+      protocolVersion: 3,
+      fingerprint: VAULT_FINGERPRINT,
       entries: [{ host: "example.com", password: "hunter2" }],
       vault: { ...vault, entries: [{ password: "hunter2" }] },
     });
@@ -66,11 +86,11 @@ describe("sync migration protocol", () => {
       });
     }
 
-    expect(parseSyncMigrationRequest({ vault })).toMatchObject({
+    expect(parseSyncMigrationRequest({ fingerprint: VAULT_FINGERPRINT, vault })).toMatchObject({
       ok: false,
       error: { code: "invalid-envelope", issues: [{ path: "protocolVersion", kind: "missing" }] },
     });
-    expect(parseSyncMigrationRequest({ protocolVersion: SYNC_PROTOCOL_VERSION })).toMatchObject({
+    expect(parseSyncMigrationRequest({ protocolVersion: 3, fingerprint: "abc" })).toMatchObject({
       ok: false,
       error: { code: "invalid-envelope", issues: [{ path: "vault", kind: "missing" }] },
     });
@@ -78,18 +98,23 @@ describe("sync migration protocol", () => {
 
   it("reports incompatible protocol and vault versions separately", () => {
     expect(
-      parseSyncMigrationRequest({ protocolVersion: SYNC_PROTOCOL_VERSION + 1, vault }),
+      parseSyncMigrationRequest({
+        protocolVersion: 4,
+        fingerprint: VAULT_FINGERPRINT,
+        vault,
+      }),
     ).toEqual({
       ok: false,
       error: {
         code: "protocol-incompatible",
-        supportedProtocolVersion: SYNC_PROTOCOL_VERSION,
-        receivedProtocolVersion: SYNC_PROTOCOL_VERSION + 1,
+        supportedProtocolVersion: 3,
+        receivedProtocolVersion: 4,
       },
     });
     expect(
       parseSyncMigrationRequest({
-        protocolVersion: SYNC_PROTOCOL_VERSION,
+        protocolVersion: 3,
+        fingerprint: VAULT_FINGERPRINT,
         vault: { ...vault, version: 2 },
       }),
     ).toEqual({

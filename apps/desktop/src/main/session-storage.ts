@@ -1,4 +1,4 @@
-import { createSerialQueue } from "./serial-queue";
+import { createSerialQueue } from "@stay-key/core";
 
 import type { UnlockedSessionRecord, VaultSessionStorage } from "@stay-key/core";
 

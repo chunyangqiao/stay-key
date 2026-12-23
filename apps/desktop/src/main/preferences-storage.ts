@@ -1,9 +1,13 @@
 import { readFile } from "node:fs/promises";
 
+import {
+  createSerialQueue,
+  DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
+  DEFAULT_LIST_MASK_ENABLED,
+} from "@stay-key/core";
 import { z } from "zod";
 
 import { writeFileAtomic } from "./atomic-file";
-import { createSerialQueue } from "./serial-queue";
 
 const windowBoundsSchema = z.object({
   x: z.number(),
@@ -22,9 +26,9 @@ const desktopPreferencesSchema = z.object({
 export type WindowBounds = z.infer<typeof windowBoundsSchema>;
 export type DesktopPreferences = z.infer<typeof desktopPreferencesSchema>;
 
-export const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences = {
-  listMaskEnabled: true,
-  currentSiteSegmentEnabled: true,
+const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences = {
+  listMaskEnabled: DEFAULT_LIST_MASK_ENABLED,
+  currentSiteSegmentEnabled: DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
 };
 
 export type PreferencesStorage = {

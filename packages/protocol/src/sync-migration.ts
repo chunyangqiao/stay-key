@@ -1,3 +1,4 @@
+import { vaultFingerprint } from "@stay-key/core";
 import { z } from "zod";
 
 import {
@@ -9,8 +10,12 @@ import {
 import { authRevisionSchema, syncRevisionSchema } from "./sync-revision";
 
 import type { SyncEnvelopeParseError } from "./sync-envelope";
-import type { InvalidEnvelopeError, SyncEnvelopeIssue } from "./sync-error";
-import type { PersistedVault, VaultIntegrityIssue } from "@stay-key/core";
+import type {
+  InvalidEnvelopeError,
+  SyncEnvelopeIssue,
+  VaultIntegrityInvalidError,
+} from "./sync-error";
+import type { PersistedVault } from "@stay-key/core";
 
 const migrationIdSchema = z.string().min(1).max(128);
 
@@ -23,16 +28,18 @@ const migrationSourceSchema = z.enum(MIGRATION_SOURCES);
 const migrationRequestSchema = z
   .object({
     protocolVersion: z.literal(SYNC_PROTOCOL_VERSION),
+    fingerprint: z.string().min(1),
     vault: z.unknown(),
   })
   .strict();
 
 export type SyncMigrationRequest = {
   protocolVersion: typeof SYNC_PROTOCOL_VERSION;
+  fingerprint: string;
   vault: PersistedVault;
 };
 
-export type SyncMigrationRequestParseResult =
+type SyncMigrationRequestParseResult =
   | { ok: true; request: SyncMigrationRequest }
   | { ok: false; error: SyncEnvelopeParseError };
 
@@ -67,7 +74,24 @@ export function parseSyncMigrationRequest(value: unknown): SyncMigrationRequestP
     };
   }
 
-  return { ok: true, request: { protocolVersion: SYNC_PROTOCOL_VERSION, vault: vault.vault } };
+  if (version.value.fingerprint !== vaultFingerprint(vault.vault)) {
+    return {
+      ok: false,
+      error: {
+        code: "invalid-envelope",
+        issues: [{ path: "fingerprint", kind: "malformed" }],
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    request: {
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      fingerprint: version.value.fingerprint,
+      vault: vault.vault,
+    },
+  };
 }
 
 function uniqueIssues(issues: SyncEnvelopeIssue[]): SyncEnvelopeIssue[] {
@@ -101,7 +125,7 @@ export type SyncMigrationStatus =
     }
   | { status: "cancelled" };
 
-export const syncMigrationStatusResponseSchema = z.discriminatedUnion("status", [
+const syncMigrationStatusResponseSchema = z.discriminatedUnion("status", [
   z.object({ migrationId: migrationIdSchema, status: z.literal("pending") }).strict(),
   z
     .object({
@@ -115,7 +139,7 @@ export const syncMigrationStatusResponseSchema = z.discriminatedUnion("status", 
   z.object({ migrationId: migrationIdSchema, status: z.literal("cancelled") }).strict(),
 ]);
 
-export type SyncMigrationStatusResponse = z.infer<typeof syncMigrationStatusResponseSchema>;
+type SyncMigrationStatusResponse = z.infer<typeof syncMigrationStatusResponseSchema>;
 
 export function parseSyncMigrationStatusResponse(
   value: unknown,
@@ -124,12 +148,7 @@ export function parseSyncMigrationStatusResponse(
   return result.success ? result.data : undefined;
 }
 
-export type VaultIntegrityInvalidError = {
-  code: "vault-integrity-invalid";
-  issues: VaultIntegrityIssue[];
-};
-
-export type MigrationBusyError = { code: "migration-busy" };
+type MigrationBusyError = { code: "migration-busy" };
 export type MigrationNotFoundError = { code: "migration-not-found" };
 export type MigrationDecisionInvalidError = { code: "migration-decision-invalid" };
 

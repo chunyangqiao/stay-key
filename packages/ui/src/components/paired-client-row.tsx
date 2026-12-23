@@ -27,7 +27,8 @@ export function PairedClientRow({
   paired: PairedClientSummary;
   canManage: boolean;
 }) {
-  const { clientId, clientName, pairedAt, lastConnectedAt, connected, syncStatus } = paired;
+  const { clientId, clientName, pairedAt, lastConnectedAt, lastSyncedAt, connected, syncStatus } =
+    paired;
   const client = useStayKeyClient();
   const sessionId = useStayKeyState((state) => state.sessionId);
   const id = React.useId();
@@ -87,6 +88,9 @@ export function PairedClientRow({
           {lastConnectedAt === undefined ? "从未连接" : DATE_FORMAT.format(lastConnectedAt)}
         </p>
         <p>连接状态：{connected ? "已连接" : "未连接"}</p>
+        <p>
+          最近同步：{lastSyncedAt === undefined ? "从未同步" : DATE_FORMAT.format(lastSyncedAt)}
+        </p>
         <p>同步状态：{SYNC_STATUS_LABELS[syncStatus]}</p>
       </div>
 

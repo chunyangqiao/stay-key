@@ -3,6 +3,8 @@ import {
   DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
   DEFAULT_IDLE_LOCK_MS,
   DEFAULT_LIST_MASK_ENABLED,
+  createSerialQueue,
+  vaultFingerprint,
   vaultEntrySchema,
   vaultSettingsSchema,
 } from "@stay-key/core";
@@ -16,13 +18,7 @@ import {
   openExternalUrl,
   readActionShortcut,
 } from "@/shared/chrome/open-chrome-page";
-import {
-  CLIENT_MESSAGE_CHANNEL,
-  type ClientEvent,
-  type ClientRequest,
-  type ClientResponse,
-  type ClientResult,
-} from "@/shared/client-messages";
+import { CLIENT_MESSAGE_CHANNEL } from "@/shared/client-messages";
 import {
   resetSessionPin,
   saveSessionPayload,
@@ -40,15 +36,23 @@ import {
 import { chromeDesktopConnection } from "@/shared/sync/chrome-desktop-connection";
 import {
   chromeDesktopMigration,
+  isDesktopOwnedVault,
   readMigrationRecord,
 } from "@/shared/sync/chrome-desktop-migration";
-import { vaultFingerprint } from "@/shared/sync/vault-fingerprint";
+import { createUnlockCounterSync } from "@/shared/sync/unlock-counter-sync";
+import { readPendingUnlockCounters } from "@/shared/sync/unlock-counters";
 import { unlockWithPin, unlockWithRecoveryAnswer } from "@/shared/vault/vault";
 import { readPersistedVault } from "@/shared/vault/vault-storage";
 
 import { readPreferences, writePreferences } from "./preferences";
 
 import type { ExtensionPreferences } from "./preferences";
+import type {
+  ClientEvent,
+  ClientRequest,
+  ClientResponse,
+  ClientResult,
+} from "@/shared/client-messages";
 import type { DesktopConnection } from "@/shared/sync/desktop-connection";
 import type { DesktopMigration } from "@/shared/sync/desktop-migration";
 import type { LockReason, StayKeyAppInfo, StayKeyState, SyncStatus } from "@stay-key/ui/client";
@@ -89,35 +93,36 @@ let activeConnection: DesktopConnection = chromeDesktopConnection;
 let activeMigration: DesktopMigration = chromeDesktopMigration;
 const REVISION_KEY = "stay-key.client-revision";
 let revision = 0;
-let revisionQueue = Promise.resolve();
-let operationQueue = Promise.resolve();
+let desktopOwnedVault = false;
 
-function enqueue<T>(action: () => Promise<T>): Promise<T> {
-  const next = operationQueue.then(action);
-  operationQueue = next.then(
-    () => undefined,
-    () => undefined,
-  );
-  return next;
-}
+const enqueue = createSerialQueue();
+const revisionQueue = createSerialQueue();
 
-const revisionReady = chrome.storage.session.get(REVISION_KEY).then((stored) => {
+async function loadRevision(): Promise<void> {
+  const stored = await chrome.storage.session.get(REVISION_KEY);
   const value = stored[REVISION_KEY];
   revision = typeof value === "number" ? value : 0;
-});
+}
+
+const revisionReady = loadRevision();
 
 function allocateRevision(): Promise<number> {
-  const next = revisionQueue.then(async () => {
+  return revisionQueue(async () => {
     await revisionReady;
     revision += 1;
     await chrome.storage.session.set({ [REVISION_KEY]: revision });
     return revision;
   });
-  revisionQueue = next.then(
-    () => undefined,
-    () => undefined,
-  );
-  return next;
+}
+
+async function broadcastNextRevision(): Promise<void> {
+  await allocateRevision();
+  broadcast();
+}
+
+async function refreshDesktopOwnedVault(): Promise<void> {
+  desktopOwnedVault = await isDesktopOwnedVault();
+  await broadcastNextRevision();
 }
 
 function appInfo(): StayKeyAppInfo {
@@ -126,12 +131,20 @@ function appInfo(): StayKeyAppInfo {
     version: manifest.version_name ?? manifest.version,
     brandIconUrl: "/icon128.png",
     smallIconUrl: "/icon48.png",
+    supportsCurrentSite: true,
+    supportsShortcuts: true,
   };
 }
 
 function syncStatus(): SyncStatus {
-  const { status } = activeConnection.getState();
-  if (status === "unpaired" && chromeVaultSession.getState().hasVault) {
+  const { status, cachedAt } = activeConnection.getState();
+  if (
+    status === "unpaired" &&
+    chromeVaultSession.getState().hasVault &&
+    activeMigration.getState()?.status !== "completed" &&
+    cachedAt === undefined &&
+    !desktopOwnedVault
+  ) {
     return "local-only";
   }
   return status;
@@ -140,13 +153,47 @@ function syncStatus(): SyncStatus {
 function syncState(): StayKeyState["sync"] {
   const status = syncStatus();
   const { cachedAt, conflict, incompatible } = activeConnection.getState();
+  const migrationIncomplete =
+    status !== "local-only" && activeMigration.getState()?.status !== "completed";
   return {
     status,
-    readOnly: status === "connecting" || status === "disconnected" || incompatible === true,
+    readOnly:
+      (status !== "local-only" && status !== "connected") ||
+      incompatible === true ||
+      migrationIncomplete,
     ...(cachedAt === undefined ? {} : { cachedAt }),
     ...(conflict === undefined ? {} : { conflict }),
     ...(incompatible ? { incompatible: true } : {}),
   };
+}
+
+async function ensurePreferences(): Promise<ExtensionPreferences> {
+  if (preferences !== undefined) {
+    return preferences;
+  }
+  const stored = await readPreferences();
+  if (stored !== undefined) {
+    preferences = stored;
+    return stored;
+  }
+  const migration = await readMigrationRecord();
+  const vault = chromeVaultSession.getState().vault;
+  const inheritVaultDisplay: boolean =
+    migration === undefined ||
+    migration.status !== "completed" ||
+    (migration.status === "completed" && migration.source === "extension");
+  preferences = {
+    listMaskEnabled:
+      inheritVaultDisplay && vault !== undefined
+        ? (vault.settings.listMaskEnabled ?? DEFAULT_LIST_MASK_ENABLED)
+        : DEFAULT_LIST_MASK_ENABLED,
+    currentSiteSegmentEnabled:
+      inheritVaultDisplay && vault !== undefined
+        ? (vault.settings.currentSiteSegmentEnabled ?? DEFAULT_CURRENT_SITE_SEGMENT_ENABLED)
+        : DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
+  };
+  await writePreferences(preferences);
+  return preferences;
 }
 
 async function writeMode(): Promise<"local" | "sync"> {
@@ -156,6 +203,9 @@ async function writeMode(): Promise<"local" | "sync"> {
   }
   if (status !== "connected") {
     throw new Error("Desktop 不可用，扩展处于只读状态。请恢复连接后再修改。");
+  }
+  if ((await readPendingUnlockCounters()).length > 0) {
+    throw new Error("请等待离线操作同步完成。");
   }
   const record = await readMigrationRecord();
   if (record?.status !== "completed") {
@@ -175,6 +225,7 @@ function snapshot(): StayKeyState {
     hydrated: state.hydrated,
     hasVault: state.hasVault,
     unlocked,
+    migrationAuthorized: false,
     sessionId: unlocked ? state.sessionId : undefined,
     lockReason,
     activeHost,
@@ -182,14 +233,9 @@ function snapshot(): StayKeyState {
     settings: {
       idleLockMs: state.vault?.settings.idleLockMs ?? DEFAULT_IDLE_LOCK_MS,
       clipboardClearMs: state.vault?.settings.clipboardClearMs ?? DEFAULT_CLIPBOARD_CLEAR_MS,
-      listMaskEnabled:
-        preferences?.listMaskEnabled ??
-        state.vault?.settings.listMaskEnabled ??
-        DEFAULT_LIST_MASK_ENABLED,
+      listMaskEnabled: preferences?.listMaskEnabled ?? DEFAULT_LIST_MASK_ENABLED,
       currentSiteSegmentEnabled:
-        preferences?.currentSiteSegmentEnabled ??
-        state.vault?.settings.currentSiteSegmentEnabled ??
-        DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
+        preferences?.currentSiteSegmentEnabled ?? DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
     },
     recoveryQuestion: state.vault?.recoveryQuestion,
     pinCooldownUntil: state.vault?.masterCooldownUntil,
@@ -219,11 +265,7 @@ function broadcast(): void {
   void chrome.runtime.sendMessage(event).catch(() => undefined);
 }
 
-export function lockVault(reason: LockReason): Promise<void> {
-  return enqueue(() => lockVaultNow(reason));
-}
-
-async function lockVaultNow(reason: LockReason): Promise<void> {
+export async function lockVault(reason: LockReason): Promise<void> {
   await revisionReady;
   if (chromeVaultSession.getState().unlocked) {
     await allocateRevision();
@@ -232,11 +274,7 @@ async function lockVaultNow(reason: LockReason): Promise<void> {
   await chromeVaultSession.lock();
 }
 
-export function checkVaultIdleLock(touch = false): Promise<boolean> {
-  return enqueue(() => checkVaultIdleLockNow(touch));
-}
-
-async function checkVaultIdleLockNow(touch: boolean): Promise<boolean> {
+export async function checkVaultIdleLock(touch = false): Promise<boolean> {
   await revisionReady;
   if (chromeVaultSession.getState().unlocked) {
     await allocateRevision();
@@ -274,8 +312,20 @@ async function authUpdatePending(): Promise<boolean> {
     return false;
   }
   const migration = await readMigrationRecord();
-  return migration?.status === "completed" && activeConnection.hasPendingAuthChange();
+  return (
+    (migration?.status === "completed" || desktopOwnedVault || (await isDesktopOwnedVault())) &&
+    activeConnection.hasPendingAuthChange()
+  );
 }
+
+const syncUnlockCounters = createUnlockCounterSync({
+  getConnection: () => activeConnection,
+  getSyncStatus: syncStatus,
+  writeMode,
+  readMigrationRecord,
+  readVault: readPersistedVault,
+  authUpdatePending,
+});
 
 async function handle(request: ClientRequest): Promise<ClientResult> {
   if (revisionedRequests.has(request.type)) {
@@ -283,14 +333,15 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
   }
   switch (request.type) {
     case "hydrate":
-      preferences = await readPreferences();
       await chromeVaultSession.hydrate();
+      await ensurePreferences();
       return undefined;
     case "unlock-pin":
     case "unlock-recovery": {
       if (await authUpdatePending()) {
         return { ok: false, reason: "stale-session" };
       }
+      const previous = await readPersistedVault();
       lockReason = undefined;
       const stamp = chromeVaultSession.stamp();
       const unlocked =
@@ -306,9 +357,26 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
             !(await authUpdatePending())
           );
         });
+        if (accepted) {
+          if (
+            !(await syncUnlockCounters(
+              previous,
+              await readPersistedVault(),
+              true,
+              request.type === "unlock-recovery",
+            ))
+          ) {
+            await chromeVaultSession.lock();
+            return { ok: false, reason: "stale-session" };
+          }
+        }
         return accepted ? { ok: true } : { ok: false, reason: "stale-session" };
       }
       await chromeVaultSession.hydrate();
+      if (!(await syncUnlockCounters(previous, unlocked.vault))) {
+        await chromeVaultSession.lock();
+        return { ok: false, reason: "stale-session" };
+      }
       return {
         ok: false,
         reason: unlocked.reason,
@@ -317,12 +385,12 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
       };
     }
     case "lock":
-      await lockVaultNow("user");
+      await lockVault("user");
       return undefined;
     case "touch-activity":
-      return checkVaultIdleLockNow(true);
+      return checkVaultIdleLock(true);
     case "check-idle-lock":
-      return checkVaultIdleLockNow(false);
+      return checkVaultIdleLock(false);
     case "save-entries": {
       const mode = await writeMode();
       const state = chromeVaultSession.getState();
@@ -346,16 +414,10 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
             : await submitSessionSettings(security, activeConnection);
       }
       if (Object.keys(display).length > 0) {
-        const vaultSettings = chromeVaultSession.getState().vault?.settings;
         preferences = {
-          listMaskEnabled:
-            preferences?.listMaskEnabled ??
-            vaultSettings?.listMaskEnabled ??
-            DEFAULT_LIST_MASK_ENABLED,
+          listMaskEnabled: preferences?.listMaskEnabled ?? DEFAULT_LIST_MASK_ENABLED,
           currentSiteSegmentEnabled:
-            preferences?.currentSiteSegmentEnabled ??
-            vaultSettings?.currentSiteSegmentEnabled ??
-            DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
+            preferences?.currentSiteSegmentEnabled ?? DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
           ...display,
         };
         await writePreferences(preferences);
@@ -379,10 +441,18 @@ async function handle(request: ClientRequest): Promise<ClientResult> {
       if (await authUpdatePending()) {
         return false;
       }
+      await checkVaultIdleLock(false);
       const state = chromeVaultSession.getState();
       return state.unlocked && state.sessionId === request.sessionId;
     }
     case "pair-desktop": {
+      const status = activeConnection.getState().status;
+      if (
+        (status === "connecting" || status === "disconnected" || status === "connected") &&
+        (await readMigrationRecord())?.status === "completed"
+      ) {
+        throw new Error("Desktop 不可用，扩展处于只读状态。请恢复连接后再配对。");
+      }
       const paired = await activeConnection.pair(request.code);
       if (paired.ok) {
         await activeMigration.start();
@@ -453,8 +523,10 @@ export function registerVaultMessages(
     await connection.init();
     preferences = await readPreferences();
     await migration.init();
+    desktopOwnedVault = await isDesktopOwnedVault();
     await syncCompletedMigration(connection);
     await chromeVaultSession.hydrate();
+    await broadcastNextRevision();
   });
   void initialized.catch((error: unknown) => {
     console.error("Could not initialize the vault message adapter.", error);
@@ -472,7 +544,15 @@ export function registerVaultMessages(
     void (async () => {
       try {
         await initialized;
-        const result = await enqueue(() => handle(request));
+        let result: ClientResult;
+        if (request.type === "lock") {
+          await lockVault("user");
+          result = undefined;
+        } else if (request.type === "touch-activity" || request.type === "check-idle-lock") {
+          result = await checkVaultIdleLock(request.type === "touch-activity");
+        } else {
+          result = await enqueue(() => handle(request));
+        }
         sendResponse({ ok: true, state: snapshot(), result, revision });
       } catch (error) {
         sendResponse({
@@ -486,14 +566,10 @@ export function registerVaultMessages(
   const unsubscribe = chromeVaultSession.subscribe(broadcast);
   const stopConnection = connection.subscribe(() => {
     void migration.refresh().catch(() => undefined);
-    void allocateRevision()
-      .then(() => broadcast())
-      .catch(() => undefined);
+    void refreshDesktopOwnedVault().catch(() => undefined);
   });
   const stopMigration = migration.subscribe(() => {
-    void allocateRevision()
-      .then(() => broadcast())
-      .catch(() => undefined);
+    void refreshDesktopOwnedVault().catch(() => undefined);
   });
   const stopWatchingRemoval = watchChromeSessionRemoval((unlockedAt) => {
     void enqueue(async () => {

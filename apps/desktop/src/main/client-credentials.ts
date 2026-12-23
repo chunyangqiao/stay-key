@@ -1,25 +1,29 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
+import { createSerialQueue } from "@stay-key/core";
+import { syncPairingResultSchema } from "@stay-key/protocol";
 import { z } from "zod";
 
 import { writeFileAtomic } from "./atomic-file";
 import { equalSecrets } from "./secure-equal";
-import { createSerialQueue } from "./serial-queue";
 
 const CREDENTIAL_STORAGE_UNAVAILABLE = "系统凭据存储不可用，无法读取配对凭据。";
 const CORRUPT_CREDENTIALS = "配对凭据文件已损坏，无法读取。";
 
-const storedClientSchema = z
-  .object({
-    clientId: z.string().min(1),
-    clientName: z.string().min(1),
-    token: z.string().min(1),
-    pairedAt: z.number().int().nonnegative(),
+const storedClientSchema = syncPairingResultSchema
+  .extend({
     lastConnectedAt: z.number().int().nonnegative().optional(),
+    lastSyncedAt: z.number().int().nonnegative().optional(),
   })
   .strict();
 
-const storedClientsSchema = z.object({ clients: z.array(storedClientSchema) }).strict();
+const storedClientsSchema = z
+  .object({
+    clients: z.array(storedClientSchema),
+    revokedTokenHashes: z.array(z.string().min(1)).max(128).optional(),
+  })
+  .strict();
 
 const storedFileSchema = z
   .object({ version: z.literal(1), ciphertext: z.string().min(1) })
@@ -41,10 +45,11 @@ export type ClientCredentialStore = {
   init(): Promise<void>;
   list(): PairedClientSummary[];
   find(token: string): PairedClient | undefined;
+  isRevoked(token: string): boolean;
   add(client: PairedClient): Promise<void>;
   update(
     clientId: string,
-    changes: { clientName?: string; lastConnectedAt?: number },
+    changes: { clientName?: string; lastConnectedAt?: number; lastSyncedAt?: number },
   ): Promise<boolean>;
   remove(clientId: string): Promise<boolean>;
   waitForWrites(): Promise<void>;
@@ -56,6 +61,7 @@ export function createFileClientCredentialStore(
 ): ClientCredentialStore {
   const serialize = createSerialQueue();
   let clients: PairedClient[] = [];
+  let revokedTokenHashes: string[] = [];
   let loading: Promise<void> | undefined;
 
   async function load(): Promise<void> {
@@ -65,6 +71,7 @@ export function createFileClientCredentialStore(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") {
         clients = [];
+        revokedTokenHashes = [];
         return;
       }
       throw error;
@@ -96,6 +103,7 @@ export function createFileClientCredentialStore(
       throw new Error(CORRUPT_CREDENTIALS);
     }
     clients = parsed.data.clients;
+    revokedTokenHashes = parsed.data.revokedTokenHashes ?? [];
   }
 
   async function startLoading(): Promise<void> {
@@ -116,7 +124,14 @@ export function createFileClientCredentialStore(
     if (!protector.isAvailable()) {
       throw new Error(CREDENTIAL_STORAGE_UNAVAILABLE);
     }
-    const ciphertext = protector.encrypt(JSON.stringify({ clients: next })).toString("base64");
+    const ciphertext = protector
+      .encrypt(
+        JSON.stringify({
+          clients: next,
+          ...(revokedTokenHashes.length === 0 ? {} : { revokedTokenHashes }),
+        }),
+      )
+      .toString("base64");
     await writeFileAtomic(filePath, JSON.stringify({ version: 1, ciphertext }));
   }
 
@@ -144,15 +159,20 @@ export function createFileClientCredentialStore(
     isAvailable: () => protector.isAvailable(),
     init,
     list() {
-      return clients.map(({ clientId, clientName, pairedAt, lastConnectedAt }) => ({
+      return clients.map(({ clientId, clientName, pairedAt, lastConnectedAt, lastSyncedAt }) => ({
         clientId,
         clientName,
         pairedAt,
         ...(lastConnectedAt === undefined ? {} : { lastConnectedAt }),
+        ...(lastSyncedAt === undefined ? {} : { lastSyncedAt }),
       }));
     },
     find(token) {
       return clients.find((client) => equalSecrets(client.token, token));
+    },
+    isRevoked(token) {
+      const hash = createHash("sha256").update(token).digest("hex");
+      return revokedTokenHashes.includes(hash);
     },
     add(client) {
       return serialize(async () => {
@@ -163,7 +183,23 @@ export function createFileClientCredentialStore(
       });
     },
     update: (clientId, changes) => change(clientId, (client) => ({ ...client, ...changes })),
-    remove: (clientId) => change(clientId, () => undefined),
+    remove(clientId) {
+      return serialize(async () => {
+        await init();
+        const current = clients.find((client) => client.clientId === clientId);
+        if (current === undefined) {
+          return false;
+        }
+        const hash = createHash("sha256").update(current.token).digest("hex");
+        if (!revokedTokenHashes.includes(hash)) {
+          revokedTokenHashes = [...revokedTokenHashes, hash].slice(-128);
+        }
+        const next = clients.filter((client) => client.clientId !== clientId);
+        await persist(next);
+        clients = next;
+        return true;
+      });
+    },
     waitForWrites: () => serialize(async () => {}),
   };
 }

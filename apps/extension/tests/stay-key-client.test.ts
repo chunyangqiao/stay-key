@@ -1,17 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { createLocalVault } from "./chrome-runtime";
+import { createLocalVault, installRuntime } from "./chrome-runtime";
 import { startTestService, stopTestServices } from "./desktop-service-harness";
-import { createWebLocksStub } from "./web-locks-stub";
 
 import type { DesktopMigration } from "../src/shared/sync/desktop-migration";
 import type { MigrationState } from "@stay-key/ui/client";
-
-type MessageListener = (
-  message: unknown,
-  sender: unknown,
-  sendResponse: (response: unknown) => void,
-) => boolean;
 
 const ONBOARDING = {
   pin: "123456",
@@ -19,99 +12,12 @@ const ONBOARDING = {
   recoveryAnswer: "Mochi the cat",
 };
 
-function installRuntime({
-  queryTabs = async (): Promise<Array<{ url: string }>> => [
-    { url: "https://www.example.com/login" },
-  ],
-}: {
-  queryTabs?: () => Promise<Array<{ url: string }>>;
-} = {}) {
-  vi.resetModules();
-  const listeners = new Set<MessageListener>();
-  let local: Record<string, unknown> = {};
-  let session: Record<string, unknown> = {};
-  let offscreenOpen = false;
-  const writeClipboard = vi.fn<() => boolean>(() => true);
-  vi.stubGlobal("navigator", {
-    locks: createWebLocksStub(),
-  });
-  vi.stubGlobal("chrome", {
-    offscreen: {
-      Reason: { CLIPBOARD: "CLIPBOARD" },
-      createDocument: async () => {
-        offscreenOpen = true;
-      },
-    },
-    storage: {
-      local: {
-        get: async () => local,
-        set: async (items: Record<string, unknown>) => {
-          local = { ...local, ...items };
-        },
-        remove: async (key: string) => {
-          delete local[key];
-        },
-      },
-      session: {
-        get: async () => session,
-        set: async (items: Record<string, unknown>) => {
-          session = { ...session, ...items };
-        },
-        remove: async (key: string) => {
-          delete session[key];
-        },
-        onChanged: {
-          addListener: () => undefined,
-          removeListener: () => undefined,
-        },
-      },
-    },
-    tabs: {
-      query: queryTabs,
-      onActivated: { addListener: () => undefined },
-      onUpdated: { addListener: () => undefined },
-    },
-    runtime: {
-      ContextType: { OFFSCREEN_DOCUMENT: "OFFSCREEN_DOCUMENT" },
-      getManifest: () => ({ version: "0.2.0", version_name: "0.2.0" }),
-      getURL: (path: string) => `chrome-extension://test/${path}`,
-      getContexts: async () => (offscreenOpen ? [{}] : []),
-      onMessage: {
-        addListener: (next: MessageListener) => listeners.add(next),
-        removeListener: (next: MessageListener) => listeners.delete(next),
-      },
-      sendMessage: (message: unknown) =>
-        new Promise((resolve, reject) => {
-          if (
-            offscreenOpen &&
-            typeof message === "object" &&
-            message !== null &&
-            "target" in message &&
-            message.target === "offscreen-clipboard"
-          ) {
-            resolve(writeClipboard());
-            return;
-          }
-          let handled = false;
-          for (const listener of listeners) {
-            handled = listener(message, {}, resolve) || handled;
-          }
-          if (!handled) {
-            reject(new Error("Message was not handled"));
-          }
-        }),
-    },
-  });
-  return {
-    local: () => local,
-    writeClipboard,
-    emit(message: unknown) {
-      for (const listener of listeners) {
-        listener(message, {}, () => undefined);
-      }
-    },
-  };
-}
+it("checks idle locking with the default touch flag", async () => {
+  installRuntime();
+  const { checkVaultIdleLock } = await import("../src/background/messages");
+
+  await expect(checkVaultIdleLock()).resolves.toBe(false);
+});
 
 async function seedLegacyVault(): Promise<void> {
   await createLocalVault(ONBOARDING);
@@ -119,6 +25,7 @@ async function seedLegacyVault(): Promise<void> {
 
 afterEach(async () => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   await stopTestServices();
 });
 
@@ -188,6 +95,8 @@ it("unlocks and locks a legacy local vault without exposing key material", async
 });
 
 it("routes entries, settings, clipboard, and current-site commands through background", async () => {
+  let now = 1_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
   const { writeClipboard } = installRuntime();
   await seedLegacyVault();
   const { registerVaultMessages } = await import("../src/background/messages");
@@ -198,7 +107,7 @@ it("routes entries, settings, clipboard, and current-site commands through backg
     await client.hydrate();
     await client.unlockWithPin("123456");
     const beforeActivity = await chrome.storage.session.get("stay-key.unlocked-session");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    now += 5;
     await client.touchActivity();
     const afterActivity = await chrome.storage.session.get("stay-key.unlocked-session");
     const before = beforeActivity["stay-key.unlocked-session"] as { lastActivityAt: number };
@@ -215,7 +124,9 @@ it("routes entries, settings, clipboard, and current-site commands through backg
       },
     ];
     const sessionId = client.getSnapshot().sessionId;
-    if (sessionId === undefined) throw new Error("expected an unlocked session");
+    if (sessionId === undefined) {
+      throw new Error("expected an unlocked session");
+    }
     const storedSession = await chrome.storage.session.get("stay-key.unlocked-session");
     const stored = storedSession["stay-key.unlocked-session"] as { sessionId: string };
     expect(stored.sessionId).toBe(sessionId);

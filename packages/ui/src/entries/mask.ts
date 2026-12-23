@@ -1,8 +1,3 @@
-/**
- * Mask a credential for list / current-site display.
- * Account: keep first 2 + last 2 with "***" in the middle (email: te***13@gmail.com).
- * Password: always fully masked when not expanded.
- */
 export function maskAccount(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -17,10 +12,6 @@ export function maskAccount(value: string): string {
   }
 
   return maskKeepEnds(trimmed);
-}
-
-export function maskPassword(_value: string): string {
-  return "••••••";
 }
 
 function maskKeepEnds(value: string): string {

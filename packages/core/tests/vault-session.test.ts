@@ -1,26 +1,15 @@
 import { expect, it } from "vitest";
 
-import {
-  createVaultService,
-  createVaultSession,
-  generateDek,
-  type PersistedVault,
-  type VaultSessionStorage,
-} from "../src";
+import { createSerialQueue, createVaultService, createVaultSession, generateDek } from "../src";
 import { legacyVaultV1 } from "./v1-vault.fixture";
+
+import type { PersistedVault, VaultSessionStorage } from "../src";
 
 function memorySessionStorage(): VaultSessionStorage {
   let record: Awaited<ReturnType<VaultSessionStorage["read"]>>;
-  let tail = Promise.resolve();
+  const runExclusive = createSerialQueue();
   return {
-    runExclusive(action) {
-      const result = tail.then(action);
-      tail = result.then(
-        () => undefined,
-        () => undefined,
-      );
-      return result;
-    },
+    runExclusive,
     async read() {
       return record;
     },

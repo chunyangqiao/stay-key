@@ -11,10 +11,6 @@ export function takePendingPin(): string | undefined {
   return value;
 }
 
-export function peekPendingPin(): string | undefined {
-  return pendingPin;
-}
-
 export function clearPendingPin(): void {
   pendingPin = undefined;
 }

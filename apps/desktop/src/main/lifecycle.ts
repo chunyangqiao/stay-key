@@ -1,11 +1,11 @@
-export type AppLifecyclePorts = {
+type AppLifecyclePorts = {
   hideWindow(): void;
   showWindow(): void;
   setDockVisible(visible: boolean): void;
   quitApp(): void;
 };
 
-export type AppLifecycle = {
+type AppLifecycle = {
   interceptClose(): boolean;
   show(): void;
   beginQuit(): void;

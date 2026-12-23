@@ -5,9 +5,11 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./tests/v1-vault.fixture": "./tests/v1-vault.fixture.ts"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "oxlint --deny-warnings src tests && oxfmt --check src tests",
     "lint:fix": "oxlint --fix src tests && oxfmt --write src tests",

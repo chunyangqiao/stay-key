@@ -189,7 +189,7 @@ export async function launchBrowser(executablePath, args, signal) {
   );
   let stderr = "";
   child.stderr.on("data", (chunk) => {
-    stderr = (stderr + chunk.toString()).slice(-8_000);
+    stderr = `${stderr}${chunk.toString()}`.slice(-8_000);
   });
   const exited = new Promise((_, reject) => {
     child.once("error", reject);
@@ -317,13 +317,13 @@ async function click(page, expression, description) {
       page,
       `(() => {
         const button = ${expression};
-        if (!button || button.disabled || button.getAttribute("aria-disabled") === "true") return;
+        if (!button || button.disabled || button.getAttribute("aria-disabled") === "true") { return; }
         button.scrollIntoView({ block: "center" });
         const { x, y, width, height } = button.getBoundingClientRect();
-        if (!width || !height) return;
+        if (!width || !height) { return; }
         for (const fraction of [0.5, 0.1, 0.9]) {
           const point = { x: x + width * fraction, y: y + height / 2 };
-          if (button.contains(document.elementFromPoint(point.x, point.y))) return point;
+          if (button.contains(document.elementFromPoint(point.x, point.y))) { return point; }
         }
       })()`,
     ),
@@ -362,7 +362,7 @@ export async function setValue(page, selector, value) {
       page,
       `(() => {
       const input = document.querySelector(${JSON.stringify(selector)});
-      if (!input || input.disabled) return false;
+      if (!input || input.disabled) { return false; }
       input.focus();
       input.select();
       return true;

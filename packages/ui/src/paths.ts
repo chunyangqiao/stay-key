@@ -12,6 +12,7 @@ export const panelPaths = {
   settings: "/settings",
   settingsSecurity: "/settings/security",
   settingsClipboard: "/settings/clipboard",
+  settingsShortcuts: "/settings/shortcuts",
   settingsAbout: "/settings/about",
   settingsRecovery: "/settings/recovery",
   settingsReset: "/settings/reset",
@@ -26,7 +27,11 @@ export function sessionRegion(
   sync: SyncStatus,
   hasVault: boolean,
   unlocked: boolean,
+  completedMigration = false,
 ): SessionRegion {
+  if (sync === "unpaired" && !completedMigration) {
+    return "connect";
+  }
   if (!hasVault && sync !== "local-only") {
     return "connect";
   }

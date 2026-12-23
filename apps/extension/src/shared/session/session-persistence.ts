@@ -1,6 +1,8 @@
-import { createVaultSession, type VaultSessionStorage } from "@stay-key/core";
+import { createVaultSession } from "@stay-key/core";
 
 import { readPersistedVault } from "../vault/vault-storage";
+
+import type { VaultSessionStorage } from "@stay-key/core";
 
 const SESSION_KEY = "stay-key.unlocked-session";
 
@@ -68,7 +70,9 @@ export function watchChromeSessionRemoval(
     }
   };
   chrome.storage.session.onChanged.addListener(listener);
-  return () => chrome.storage.session.onChanged.removeListener(listener);
+  return () => {
+    chrome.storage.session.onChanged.removeListener(listener);
+  };
 }
 
 export function watchChromeSystemLock(onLock: () => void): () => void {
@@ -78,5 +82,7 @@ export function watchChromeSystemLock(onLock: () => void): () => void {
     }
   };
   chrome.idle.onStateChanged.addListener(listener);
-  return () => chrome.idle.onStateChanged.removeListener(listener);
+  return () => {
+    chrome.idle.onStateChanged.removeListener(listener);
+  };
 }

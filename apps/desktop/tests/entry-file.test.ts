@@ -76,7 +76,11 @@ it("系统锁定不等待保存对话框，旧会话不能覆盖已选文件", a
   const request = host.handle({ type: "write-entry-file", sessionId });
 
   try {
-    expect(await Promise.race([pickerOpened.promise.then(() => "opened"), request])).toBe("opened");
+    const opened = (async () => {
+      await pickerOpened.promise;
+      return "opened";
+    })();
+    expect(await Promise.race([opened, request])).toBe("opened");
     await host.lock("system");
     await host.handle({ type: "unlock-pin", pin: onboarding.pin });
   } finally {

@@ -1,12 +1,12 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-export type AssetLocation = {
+type AssetLocation = {
   devServerUrl?: string;
   rendererDir: string;
 };
 
-export type AssetUrls = {
+type AssetUrls = {
   brandIconUrl: string;
   smallIconUrl: string;
 };

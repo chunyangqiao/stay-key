@@ -49,15 +49,23 @@ function installChrome() {
           }
         },
         onChanged: {
-          addListener: storageListeners.add.bind(storageListeners),
-          removeListener: storageListeners.delete.bind(storageListeners),
+          addListener: (listener: (changes: StorageChanges) => void) => {
+            storageListeners.add(listener);
+          },
+          removeListener: (listener: (changes: StorageChanges) => void) => {
+            storageListeners.delete(listener);
+          },
         },
       },
     },
     idle: {
       onStateChanged: {
-        addListener: idleListeners.add.bind(idleListeners),
-        removeListener: idleListeners.delete.bind(idleListeners),
+        addListener: (listener: (state: IdleState) => void) => {
+          idleListeners.add(listener);
+        },
+        removeListener: (listener: (state: IdleState) => void) => {
+          idleListeners.delete(listener);
+        },
       },
     },
   });

@@ -25,7 +25,7 @@ type UnlockedVault = {
   payload: VaultPayload;
 };
 
-export type VaultSessionState = {
+type VaultSessionState = {
   hydrated: boolean;
   hasVault: boolean;
   unlocked: boolean;
@@ -115,7 +115,9 @@ export function createVaultSession(
     getState: () => state,
     subscribe(listener: (state: VaultSessionState) => void) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     stamp: () => epoch,
     isCurrent,

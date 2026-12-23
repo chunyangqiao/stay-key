@@ -1,3 +1,5 @@
+import { saveEntryFile } from "@stay-key/core";
+
 type JsonPickerType = {
   description: string;
   accept: Record<string, string[]>;
@@ -26,11 +28,16 @@ const jsonPickerType: JsonPickerType = {
   accept: { "application/json": [".json"] },
 };
 
-const PICKER_CREATE_SKEW_MS = 1000;
-const ENTRY_FILE_NAME = "stay-key-entries.json";
-
-function isFileCreatedForThisSave(file: File, pickerReturnedAt: number): boolean {
-  return file.size === 0 && file.lastModified >= pickerReturnedAt - PICKER_CREATE_SKEW_MS;
+function isFileCreatedForThisSave(
+  file: File,
+  pickerStartedAt: number,
+  suggestedName: string,
+): boolean {
+  return (
+    file.size === 0 &&
+    file.lastModified >= pickerStartedAt &&
+    (file.name === suggestedName || file.lastModified > pickerStartedAt)
+  );
 }
 
 function canRemove(
@@ -39,7 +46,7 @@ function canRemove(
   return "remove" in handle && typeof handle.remove === "function";
 }
 
-export function isPickerAbort(error: unknown): boolean {
+function isPickerAbort(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
 }
 
@@ -70,9 +77,11 @@ export async function writeEntryFile(
   }
 
   let handle: FileSystemFileHandle;
+  const pickerStartedAt = Date.now();
+  const suggestedName = `stay-key-entries-${String(pickerStartedAt)}-${crypto.randomUUID().slice(0, 8)}.json`;
   try {
     handle = await picker.showSaveFilePicker({
-      suggestedName: ENTRY_FILE_NAME,
+      suggestedName,
       types: [jsonPickerType],
     });
   } catch (error) {
@@ -82,14 +91,13 @@ export async function writeEntryFile(
     throw error;
   }
 
-  const pickerReturnedAt = Date.now();
   const existing = await handle.getFile();
   const previous = await existing.arrayBuffer();
 
   return saveEntryFile(
     contents,
     {
-      isNew: isFileCreatedForThisSave(existing, pickerReturnedAt),
+      isNew: isFileCreatedForThisSave(existing, pickerStartedAt, suggestedName),
       open: () => handle.createWritable(),
       async restore() {
         const restoring = await handle.createWritable();
@@ -106,4 +114,3 @@ export async function writeEntryFile(
     stillCurrent,
   );
 }
-import { saveEntryFile } from "@stay-key/core";

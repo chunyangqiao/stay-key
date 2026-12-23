@@ -25,6 +25,10 @@ it("uses the OS safeStorage encryption for credentials", () => {
   expect(protector.decrypt(encrypted)).toBe("client-token");
 });
 
+it("uses the current platform when none is supplied", () => {
+  expect(createSafeStorageProtector().isAvailable()).toBe(true);
+});
+
 it("blocks pairing when the OS key store is unavailable", () => {
   safeStorage.isEncryptionAvailable.mockReturnValue(false);
 

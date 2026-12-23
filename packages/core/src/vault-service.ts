@@ -36,7 +36,7 @@ const recoveryAnswerSchema = z
   .string()
   .min(RECOVERY_ANSWER_MIN_LENGTH, "答案长度不足，请加长后再试。");
 
-export type UnlockResult =
+type UnlockResult =
   | { ok: true; dek: CryptoKey; vault: PersistedVault; payload: VaultPayload }
   | {
       ok: false;
@@ -343,7 +343,7 @@ export function createVaultService(storage: VaultStorage, now: () => number = Da
         recoveryQuestion: string;
         recoveryAnswer: string;
       },
-      stillCurrent: () => boolean = () => true,
+      stillCurrent: () => boolean,
     ): Promise<PersistedVault | undefined> {
       const next = await updateRecoveryVault(input);
       if (!stillCurrent()) {
@@ -386,5 +386,3 @@ export function createVaultService(storage: VaultStorage, now: () => number = Da
     },
   };
 }
-
-export type VaultService = ReturnType<typeof createVaultService>;

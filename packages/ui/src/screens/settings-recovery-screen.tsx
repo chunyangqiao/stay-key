@@ -114,7 +114,7 @@ export function SettingsRecoveryScreen() {
           </div>
         </div>
 
-        <div className="mt-4 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2.5">
+        <div className="mt-4 rounded-xl border border-border bg-muted px-3 py-2.5">
           <p className="text-meta leading-5 text-foreground">
             ⚠️ 警告：该答案是您的第二把密钥，请妥善保存
           </p>

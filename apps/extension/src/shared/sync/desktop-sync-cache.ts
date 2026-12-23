@@ -1,7 +1,7 @@
 import { authRevisionSchema, syncEnvelopeSchema } from "@stay-key/protocol";
 import { z } from "zod";
 
-export const desktopSyncCacheSchema = z
+const desktopSyncCacheSchema = z
   .object({
     envelope: syncEnvelopeSchema,
     cachedAt: z.number().finite(),

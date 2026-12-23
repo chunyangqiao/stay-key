@@ -1,11 +1,14 @@
 import { readdir, readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const rendererDir = path.join(rootDir, "apps/desktop/.vite/renderer/main_window");
 const buildDir = path.join(rootDir, "apps/desktop/.vite/build");
-const sourceDir = path.join(rootDir, "packages/assets/icons");
+const requireFromDesktop = createRequire(path.join(rootDir, "apps/desktop/package.json"));
+const sourceDir = path.dirname(requireFromDesktop.resolve("@stay-key/assets/icons/icon16.png"));
+const sourceLicensePath = requireFromDesktop.resolve("@stay-key/assets/fonts/LICENSE");
 
 const iconNames = await readdir(sourceDir);
 
@@ -16,6 +19,13 @@ for (const name of iconNames) {
     console.error(`Built icon ${name} differs from packages/assets/icons/${name}.`);
     process.exit(1);
   }
+}
+
+const builtLicense = await readFile(path.join(rendererDir, "FONT-LICENSE.txt"), "utf8");
+const sourceLicense = await readFile(sourceLicensePath, "utf8");
+if (builtLicense !== sourceLicense) {
+  console.error("Built FONT-LICENSE.txt differs from packages/assets/fonts/LICENSE.");
+  process.exit(1);
 }
 
 // Forge derives these define keys from the renderer name in forge.config.ts. A name
@@ -47,5 +57,5 @@ for (const name of ["main.cjs", "preload.cjs"]) {
 }
 
 console.log(
-  `Verified ${iconNames.length} desktop renderer icons, both process bundles, and the inlined tray icon.`,
+  `Verified ${iconNames.length} desktop renderer icons, the font license, both process bundles, and the inlined tray icon.`,
 );

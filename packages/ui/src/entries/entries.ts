@@ -2,7 +2,7 @@ import Fuse from "fuse.js";
 
 import type { VaultEntry } from "@stay-key/core";
 
-export function sortEntries(entries: VaultEntry[]): VaultEntry[] {
+function sortEntries(entries: VaultEntry[]): VaultEntry[] {
   return [...entries].sort((a, b) => {
     const host = a.host.localeCompare(b.host, "zh-CN");
     if (host !== 0) {

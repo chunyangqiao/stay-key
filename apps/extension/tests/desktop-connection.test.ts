@@ -1,7 +1,13 @@
+import { SYNC_RESET_AUTH_REVISION_HEADER, SYNC_RESET_REVISION_HEADER } from "@stay-key/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { createDesktopConnection } from "../src/shared/sync/desktop-connection";
-import { encryptedEnvelope, startTestService, stopTestServices } from "./desktop-service-harness";
+import {
+  encryptedEnvelope,
+  remoteUpdate,
+  startTestService,
+  stopTestServices,
+} from "./desktop-service-harness";
 
 import type { DesktopSocket } from "../src/shared/sync/desktop-connection";
 import type { DesktopCredential } from "../src/shared/sync/desktop-credential";
@@ -111,6 +117,48 @@ it("reports an unreachable Desktop without pairing this client", async () => {
   expect(connection.getState().status).toBe("unpaired");
 });
 
+it("uses the default loopback Desktop URL when no service URL is supplied", async () => {
+  const credentials = memoryCredentialStore();
+  const request = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ code: "pairing-code-invalid" }), {
+        status: 400,
+        headers: { "content-type": "application/json" },
+      }),
+  );
+  const connection = createDesktopConnection({ ...credentials.ports, fetch: request });
+  connections.push(connection);
+
+  await connection.init();
+  await expect(connection.pair("ABCD2345")).resolves.toEqual({
+    ok: false,
+    error: "invalid-code",
+  });
+  expect(request).toHaveBeenCalledWith(
+    "http://127.0.0.1:58321/v1/pairing",
+    expect.objectContaining({ method: "POST" }),
+  );
+});
+
+it("clears pending local reconciliation state after pairing", async () => {
+  const service = await startTestService();
+  const credentials = memoryCredentialStore();
+  const onLocalSubmit = vi.fn(async () => undefined);
+  const onPair = vi.fn(async () => undefined);
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    serviceUrl: service.url,
+    onLocalSubmit,
+    onPair,
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await expect(connection.pair("ABCD2345")).resolves.toEqual({ ok: true });
+  expect(onLocalSubmit).not.toHaveBeenCalled();
+  expect(onPair).toHaveBeenCalledTimes(1);
+});
+
 it("reconnects the event stream after Desktop drops the connection", async () => {
   const service = await startTestService();
   const credentials = memoryCredentialStore();
@@ -197,6 +245,28 @@ it("clears the previous Desktop's persisted cache when re-pairing", async () => 
   expect(connection.getState().cachedAt).toBeUndefined();
 });
 
+it("does not persist a new credential when previous cache cleanup fails", async () => {
+  const service = await startTestService();
+  const credentials = memoryCredentialStore(grantedCredential);
+  const writeCredential = vi.fn(async () => undefined);
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    writeCredential,
+    serviceUrl: service.url,
+    removeCache: async () => {
+      throw new Error("cache cleanup failed");
+    },
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await expect(connection.pair("ABCD2345")).resolves.toEqual({
+    ok: false,
+    error: "service-unavailable",
+  });
+  expect(writeCredential).not.toHaveBeenCalled();
+});
+
 it("refreshes the cache and reports the envelope when Desktop publishes an update", async () => {
   const first = await encryptedEnvelope("123456", [], 1);
   const service = await startTestService(undefined, first);
@@ -278,6 +348,21 @@ it("restores the cached envelope timestamp after a worker restart while Desktop 
   expect(cache.stored()?.envelope).toEqual(envelope);
 });
 
+it("fails initialization when cache cleanup fails", async () => {
+  const credentials = memoryCredentialStore(grantedCredential);
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    serviceUrl: "http://127.0.0.1:1",
+    readCache: async () => {
+      throw new Error("cache cleanup failed");
+    },
+  });
+  connections.push(connection);
+
+  await expect(connection.init()).rejects.toThrow("cache cleanup failed");
+  expect(connection.getState().status).toBe("unpaired");
+});
+
 it("refreshes the cache from Desktop after the service recovers", async () => {
   const first = await encryptedEnvelope("123456", [], 1);
   const service = await startTestService(undefined, first);
@@ -354,6 +439,357 @@ it("submits a vault and advances the cached revision on success", async () => {
   expect(service.submissions[0]?.syncRevision).toBe(1);
   expect(cache.stored()?.envelope.syncRevision).toBe(2);
   expect(connection.getState().syncRevision).toBe(2);
+});
+
+it("applies an idempotent counter response when reconciliation already advanced applied", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const second = { ...first, syncRevision: 2 };
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore(grantedCredential);
+  const cache = memoryCacheStore({ envelope: first, cachedAt: 1_700_000_000_000 });
+  let pending = true;
+  const clear = vi.fn(async () => undefined);
+  const onCounterOperationAck = vi.fn(async () => {
+    pending = false;
+  });
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+    fetch: async (input, init) => {
+      if (init?.method === "PUT") {
+        return new Response(JSON.stringify(second), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (init?.method === undefined) {
+        return new Response(JSON.stringify(second), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return fetch(input, init);
+    },
+    reconcileEnvelope: async (envelope) => ({
+      envelope: { ...envelope, vault: { ...envelope.vault, masterFailCount: 1 } },
+      operationId: "operation-1",
+      clear,
+    }),
+    hasPendingReconciliation: async () => pending,
+    onCounterOperationAck,
+  });
+  connections.push(connection);
+
+  await connection.init();
+
+  await vi.waitFor(() => expect(onCounterOperationAck).toHaveBeenCalledWith("operation-1", second));
+  expect(clear).toHaveBeenCalledTimes(1);
+  expect(cache.stored()?.envelope).toEqual(second);
+  expect(connection.getState().syncRevision).toBe(2);
+});
+
+it("does not roll back a newer envelope when a counter response arrives late", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const counterResponse = {
+    ...first,
+    syncRevision: 2,
+    vault: { ...first.vault, masterFailCount: 1 },
+  };
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore(grantedCredential);
+  const cache = memoryCacheStore({ envelope: first, cachedAt: 1_700_000_000_000 });
+  let releasePut = () => {};
+  let markPutStarted = () => {};
+  const putStarted = new Promise<void>((resolve) => {
+    markPutStarted = resolve;
+  });
+  const putBlocked = new Promise<void>((resolve) => {
+    releasePut = resolve;
+  });
+  const onCounterOperationAck = vi.fn(async () => undefined);
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+    fetch: async (input, init) => {
+      if (init?.method === "PUT") {
+        markPutStarted();
+        await putBlocked;
+        return new Response(JSON.stringify(counterResponse), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return fetch(input, init);
+    },
+    onCounterOperationAck,
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await vi.waitFor(() => expect(cache.stored()?.envelope).toEqual(first));
+
+  const submitting = connection.submit(
+    { ...first.vault, masterFailCount: 1 },
+    { baseSyncRevision: 1, operationId: "operation-1" },
+  );
+  await putStarted;
+
+  const latest = await remoteUpdate(first, "123456", [], 3);
+  service.setEnvelope(latest);
+  await vi.waitFor(() => expect(cache.stored()?.envelope).toEqual(latest));
+
+  releasePut();
+  await expect(submitting).resolves.toMatchObject({ ok: true });
+  await vi.waitFor(() => expect(onCounterOperationAck).toHaveBeenCalledWith("operation-1", latest));
+  expect(cache.stored()?.envelope).toEqual(latest);
+  expect(connection.getState().syncRevision).toBe(3);
+});
+
+it("applies the original remote snapshot when counter reconciliation submission fails", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const second = { ...first, syncRevision: 2 };
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore(grantedCredential);
+  const cache = memoryCacheStore({ envelope: first, cachedAt: 1_700_000_000_000 });
+  const onEnvelope = vi.fn(async () => true);
+  const clear = vi.fn(async () => undefined);
+  const onCounterOperationAck = vi.fn(async () => undefined);
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+    fetch: async (_input, init) => {
+      if (init?.method === "PUT") {
+        return new Response(
+          JSON.stringify({
+            code: "sync-conflict",
+            expectedSyncRevision: 2,
+            currentSyncRevision: 2,
+          }),
+          { status: 409, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify(second), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+    reconcileEnvelope: async (envelope) => ({
+      envelope: { ...envelope, vault: { ...envelope.vault, masterFailCount: 1 } },
+      operationId: "operation-1",
+      clear,
+    }),
+    hasPendingReconciliation: async () => true,
+    onEnvelope,
+    onCounterOperationAck,
+  });
+  connections.push(connection);
+
+  await connection.init();
+
+  await vi.waitFor(() => expect(onEnvelope).toHaveBeenCalledWith(second, { authChanged: false }));
+  expect(cache.stored()?.envelope).toEqual(second);
+  expect(clear).not.toHaveBeenCalled();
+  expect(onCounterOperationAck).not.toHaveBeenCalled();
+});
+
+it("locks when an idempotent counter response contains a newer auth revision", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const fetched = { ...first, syncRevision: 2, authRevision: 2 };
+  const raced = fetched;
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore(grantedCredential);
+  const cacheStore = memoryCacheStore({ envelope: first, cachedAt: 1_700_000_000_000 });
+  const writes: DesktopSyncCache[] = [];
+  const onEnvelope = vi.fn(async () => true);
+  const onRemoteAuthChange = vi.fn(async () => undefined);
+  let pending = true;
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cacheStore.ports,
+    async writeCache(next) {
+      writes.push(next);
+      await cacheStore.ports.writeCache(next);
+    },
+    serviceUrl: service.url,
+    fetch: async (_input, init) => {
+      if (init?.method === "PUT") {
+        expect(writes.some((entry) => entry.requiredAuthRevision === 2)).toBe(true);
+        return new Response(JSON.stringify(raced), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify(fetched), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+    reconcileEnvelope: async (envelope) => ({
+      envelope: { ...envelope, vault: { ...envelope.vault, masterFailCount: 1 } },
+      operationId: "operation-1",
+      clear: async () => undefined,
+    }),
+    hasPendingReconciliation: async () => pending,
+    onEnvelope,
+    onRemoteAuthChange,
+    async onCounterOperationAck() {
+      pending = false;
+    },
+  });
+  connections.push(connection);
+
+  await connection.init();
+
+  await vi.waitFor(() => expect(onRemoteAuthChange).toHaveBeenCalledOnce());
+  expect(onEnvelope).toHaveBeenCalledWith(raced, { authChanged: false });
+});
+
+it("clears a revoked pairing when counter reconciliation receives a 401", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const second = { ...first, syncRevision: 2 };
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore(grantedCredential);
+  const cache = memoryCacheStore({ envelope: first, cachedAt: 1_700_000_000_000 });
+  const clearRevokedPairing = vi.fn(async () => undefined);
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    clearRevokedPairing,
+    serviceUrl: service.url,
+    fetch: async (_input, init) => {
+      if (init?.method === "PUT") {
+        return new Response(JSON.stringify({ code: "credential-revoked" }), {
+          status: 401,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify(second), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    },
+    reconcileEnvelope: async (envelope) => ({
+      envelope: { ...envelope, vault: { ...envelope.vault, masterFailCount: 1 } },
+      operationId: "operation-1",
+      clear: async () => undefined,
+    }),
+    hasPendingReconciliation: async () => true,
+  });
+  connections.push(connection);
+
+  await connection.init();
+
+  await vi.waitFor(() => expect(clearRevokedPairing).toHaveBeenCalledOnce());
+});
+
+it("persists a required auth revision without a cache and restores the gate", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const newer = { ...first, syncRevision: 2, authRevision: 2 };
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore(grantedCredential);
+  const writeRequiredAuthRevision = vi.fn(async () => undefined);
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    serviceUrl: service.url,
+    fetch: async () =>
+      new Response(JSON.stringify(newer), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+    writeRequiredAuthRevision,
+    onEnvelope: async () => false,
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await vi.waitFor(() => expect(writeRequiredAuthRevision).toHaveBeenCalledWith(2));
+  expect(connection.hasPendingAuthChange()).toBe(true);
+  connection.stop();
+
+  const restarted = createDesktopConnection({
+    ...credentials.ports,
+    serviceUrl: "http://127.0.0.1:1",
+    readRequiredAuthRevision: async () => 2,
+  });
+  connections.push(restarted);
+  await restarted.init();
+  expect(restarted.hasPendingAuthChange()).toBe(true);
+});
+
+it("cleans up a missed reset from HTTP headers before applying a replacement vault", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const replacement = { ...first, syncRevision: 3 };
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore(grantedCredential);
+  const cache = memoryCacheStore({ envelope: first, cachedAt: 1_700_000_000_000 });
+  const onVaultReset = vi.fn(async () => undefined);
+  const onEnvelope = vi.fn(async () => true);
+  let firstGet = true;
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+    fetch: async () => {
+      const headers = new Headers({ "content-type": "application/json" });
+      if (firstGet) {
+        firstGet = false;
+        headers.set(SYNC_RESET_REVISION_HEADER, "2");
+        headers.set(SYNC_RESET_AUTH_REVISION_HEADER, "1");
+      }
+      return new Response(JSON.stringify(replacement), { status: 200, headers });
+    },
+    onVaultReset,
+    onEnvelope,
+  });
+  connections.push(connection);
+
+  await connection.init();
+
+  await vi.waitFor(() =>
+    expect(onVaultReset).toHaveBeenCalledWith({ syncRevision: 2, authRevision: 1 }),
+  );
+  await vi.waitFor(() =>
+    expect(onEnvelope).toHaveBeenCalledWith(replacement, { authChanged: false }),
+  );
+});
+
+it("cleans up a missed reset from counter PUT response headers", async () => {
+  const first = await encryptedEnvelope("123456", [], 1);
+  const replacement = { ...first, syncRevision: 3 };
+  const service = await startTestService(undefined, first);
+  const credentials = memoryCredentialStore(grantedCredential);
+  const cache = memoryCacheStore({ envelope: first, cachedAt: 1_700_000_000_000 });
+  const onVaultReset = vi.fn(async () => undefined);
+  const onEnvelope = vi.fn(async () => true);
+  const connection = createDesktopConnection({
+    ...credentials.ports,
+    ...cache.ports,
+    serviceUrl: service.url,
+    fetch: async (_input, init) => {
+      const headers = new Headers({ "content-type": "application/json" });
+      if (init?.method === "PUT") {
+        headers.set(SYNC_RESET_REVISION_HEADER, "2");
+        headers.set(SYNC_RESET_AUTH_REVISION_HEADER, "1");
+        return new Response(JSON.stringify(replacement), { status: 200, headers });
+      }
+      return new Response(JSON.stringify(first), { status: 200, headers });
+    },
+    onVaultReset,
+    onEnvelope,
+  });
+  connections.push(connection);
+
+  await connection.init();
+  await vi.waitFor(() => expect(cache.stored()?.envelope).toEqual(first));
+  await expect(
+    connection.submit(replacement.vault, { operationId: "operation-1" }),
+  ).resolves.toMatchObject({ ok: true });
+
+  expect(onVaultReset).toHaveBeenCalledWith({ syncRevision: 2, authRevision: 1 });
+  expect(onEnvelope).toHaveBeenCalledWith(replacement, { authChanged: false });
 });
 
 it("reports a conflict with both revisions and has refreshed the cache before returning", async () => {

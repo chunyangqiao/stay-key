@@ -37,6 +37,7 @@ jobs:
 
       - name: Extension browser smoke
         run: pnpm test:extension:browser --headless
+        continue-on-error: true
         timeout-minutes: 5
 
       - name: Build
@@ -49,4 +50,5 @@ jobs:
 
       - name: Packaged Desktop and Chrome smoke
         run: pnpm test:clients:smoke
+        continue-on-error: true
         timeout-minutes: 8

@@ -101,6 +101,174 @@ it("a locked session still requires the PIN while Desktop is offline", async () 
   }
 });
 
+it("blocks re-pairing while a migrated cache is disconnected", async () => {
+  installRuntime();
+  const service = await startTestService(undefined, await encryptedEnvelope("123456", [ENTRY]));
+  const { client, connection, unsubscribe } = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(client.getSnapshot().sync.status).toBe("connected"));
+    service.dropConnections();
+    await vi.waitFor(() => expect(client.getSnapshot().sync.status).toBe("disconnected"));
+
+    await expect(client.pairDesktop?.("ABCD2345")).rejects.toThrow(/只读/);
+    expect(service.pairings).toEqual(["ABCD2345"]);
+  } finally {
+    unsubscribe();
+    connection.stop();
+  }
+});
+
+it("a migrated cache stays read-only when its pairing credential is missing", async () => {
+  const { local } = installRuntime();
+  const service = await startTestService(undefined, await encryptedEnvelope("123456", [ENTRY]));
+  const first = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(first.client.getSnapshot().hasVault).toBe(true));
+    await expect(first.client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
+  } finally {
+    first.unsubscribe();
+    first.connection.stop();
+  }
+  await chrome.storage.local.remove("stay-key.desktop-credential");
+  expect(local()["stay-key.desktop-credential"]).toBeUndefined();
+
+  vi.resetModules();
+  const restarted = await connectClient(service.url);
+  try {
+    await vi.waitFor(() =>
+      expect(restarted.client.getSnapshot().sync).toMatchObject({
+        status: "unpaired",
+        readOnly: true,
+      }),
+    );
+    if (restarted.client.getSnapshot().sessionId === undefined) {
+      await expect(restarted.client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
+    }
+    await expect(
+      restarted.client.saveEntries([ENTRY], restarted.client.getSnapshot().sessionId ?? ""),
+    ).rejects.toThrow(/只读/);
+  } finally {
+    restarted.unsubscribe();
+    restarted.connection.stop();
+  }
+});
+
+it("a migrated cache stays read-only when its migration record is missing", async () => {
+  installRuntime();
+  const service = await startTestService(undefined, await encryptedEnvelope("123456", [ENTRY]));
+  const first = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(first.client.getSnapshot().hasVault).toBe(true));
+  } finally {
+    first.unsubscribe();
+    first.connection.stop();
+  }
+  await chrome.storage.local.remove("stay-key.desktop-credential");
+  await chrome.storage.local.remove("stay-key.desktop-migration");
+
+  vi.resetModules();
+  const restarted = await connectClient(service.url);
+  try {
+    await vi.waitFor(() =>
+      expect(restarted.client.getSnapshot().sync).toMatchObject({
+        status: "unpaired",
+        readOnly: true,
+      }),
+    );
+    if (restarted.client.getSnapshot().sessionId === undefined) {
+      await expect(restarted.client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
+    }
+    await expect(
+      restarted.client.saveEntries([ENTRY], restarted.client.getSnapshot().sessionId ?? ""),
+    ).rejects.toThrow(/只读/);
+  } finally {
+    restarted.unsubscribe();
+    restarted.connection.stop();
+  }
+});
+
+it("finishes reset cleanup before restoring a worker with a stale vault", async () => {
+  const { local } = installRuntime();
+  await createLocalVault({
+    pin: "123456",
+    recoveryQuestion: "First pet",
+    recoveryAnswer: "Mochi the cat",
+  });
+  local()["stay-key.desktop-migration"] = { status: "completed", source: "desktop" };
+  local()["stay-key.vault-before-migration"] = local()["stay-key.vault"];
+  local()["stay-key.vault-reset"] = { syncRevision: 2, authRevision: 2 };
+
+  const restarted = await connectClient("http://127.0.0.1:1");
+  try {
+    await vi.waitFor(() => expect(restarted.client.getSnapshot().hasVault).toBe(false));
+    expect(local()).not.toHaveProperty("stay-key.vault");
+    expect(local()).not.toHaveProperty("stay-key.sync-cache");
+    expect(local()).not.toHaveProperty("stay-key.vault-before-migration");
+    expect(local()).not.toHaveProperty("stay-key.vault-reset");
+  } finally {
+    restarted.unsubscribe();
+    restarted.connection.stop();
+  }
+});
+
+it("backs up the local vault before adopting a replacement after a declined migration reset", async () => {
+  const { local } = installRuntime();
+  const legacy = await createLocalVault({
+    pin: "123456",
+    recoveryQuestion: "First pet",
+    recoveryAnswer: "Mochi the cat",
+  });
+  local()["stay-key.desktop-migration"] = { status: "failed", reason: "declined" };
+  local()["stay-key.desktop-credential"] = {
+    clientId: "client-1",
+    clientName: "Chrome 扩展",
+    token: "token-1",
+    pairedAt: 1_000,
+  };
+  const replacement = await encryptedEnvelope("654321", [ENTRY], 2);
+  const service = await startTestService(undefined, replacement);
+  const restarted = await connectClient(service.url);
+  try {
+    await vi.waitFor(() => expect(local()["stay-key.vault"]).toEqual(replacement.vault));
+    expect(local()["stay-key.vault-before-migration"]).toEqual(legacy.vault);
+  } finally {
+    restarted.unsubscribe();
+    restarted.connection.stop();
+  }
+});
+
+it("does not adopt the Desktop vault after a cancelled migration", async () => {
+  const { local } = installRuntime();
+  const legacy = await createLocalVault({
+    pin: "123456",
+    recoveryQuestion: "First pet",
+    recoveryAnswer: "Mochi the cat",
+  });
+  local()["stay-key.desktop-migration"] = { status: "failed", reason: "cancelled" };
+  local()["stay-key.desktop-credential"] = {
+    clientId: "client-1",
+    clientName: "Chrome 扩展",
+    token: "token-1",
+    pairedAt: 1_000,
+  };
+  const replacement = await encryptedEnvelope("654321", [ENTRY], 2);
+  const service = await startTestService(undefined, replacement);
+  const restarted = await connectClient(service.url);
+  try {
+    await vi.waitFor(() => expect(restarted.client.getSnapshot().sync.status).toBe("connected"));
+    await vi.waitFor(() => expect(local()["stay-key.sync-cache"]).toBeDefined());
+    expect(local()["stay-key.vault"]).toEqual(legacy.vault);
+    expect(local()["stay-key.vault-before-migration"]).toBeUndefined();
+    expect(local()["stay-key.desktop-migration"]).toEqual({
+      status: "failed",
+      reason: "cancelled",
+    });
+  } finally {
+    restarted.unsubscribe();
+    restarted.connection.stop();
+  }
+});
+
 it("clears the Desktop pairing, cached vault and unlock session on reconnect after revocation", async () => {
   const { local } = installRuntime();
   const service = await startTestService(undefined, await encryptedEnvelope("123456", [ENTRY]));
@@ -114,6 +282,7 @@ it("clears the Desktop pairing, cached vault and unlock session on reconnect aft
   }
 
   service.revokePairing();
+  local()["stay-key.vault-before-migration"] = local()["stay-key.vault"];
   expect(local()["stay-key.desktop-credential"]).toBeDefined();
   expect(local()["stay-key.vault"]).toBeDefined();
 
@@ -131,6 +300,7 @@ it("clears the Desktop pairing, cached vault and unlock session on reconnect aft
     expect(local()).not.toHaveProperty("stay-key.desktop-credential");
     expect(local()).not.toHaveProperty("stay-key.sync-cache");
     expect(local()).not.toHaveProperty("stay-key.vault");
+    expect(local()["stay-key.vault-before-migration"]).toBeDefined();
     expect(local()).not.toHaveProperty("stay-key.desktop-migration");
   } finally {
     reconnecting.unsubscribe();
@@ -163,6 +333,7 @@ it("clears a revoked connection without deleting a vault that has not migrated",
   try {
     await vi.waitFor(() => expect(client.getSnapshot().sync.cachedAt).toBeTypeOf("number"));
     expect(client.getSnapshot().migration?.status).toBe("pending");
+    expect(client.getSnapshot().sync.readOnly).toBe(true);
     const originalVault = local()["stay-key.vault"];
     expect(originalVault).toBeDefined();
 
@@ -181,6 +352,68 @@ it("clears a revoked connection without deleting a vault that has not migrated",
   } finally {
     unsubscribe();
     connection.stop();
+  }
+});
+
+it("clears a revoked Desktop-owned vault when migration metadata and cache are missing", async () => {
+  const { local } = installRuntime();
+  const service = await startTestService(undefined, await encryptedEnvelope("123456", [ENTRY]));
+  const first = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(first.client.getSnapshot().sync.cachedAt).toBeTypeOf("number"));
+  } finally {
+    first.unsubscribe();
+    first.connection.stop();
+  }
+  expect(local()["stay-key.desktop-owned-vault"]).toBe(true);
+  await chrome.storage.local.remove("stay-key.desktop-migration");
+  await chrome.storage.local.remove("stay-key.sync-cache");
+
+  service.revokePairing();
+  vi.resetModules();
+  const reconnecting = await connectClient(service.url);
+  try {
+    await vi.waitFor(() =>
+      expect(reconnecting.client.getSnapshot()).toMatchObject({
+        hasVault: false,
+        unlocked: false,
+        sync: { status: "unpaired" },
+      }),
+    );
+    expect(local()).not.toHaveProperty("stay-key.vault");
+    expect(local()).not.toHaveProperty("stay-key.sync-cache");
+    expect(local()).not.toHaveProperty("stay-key.desktop-credential");
+  } finally {
+    reconnecting.unsubscribe();
+    reconnecting.connection.stop();
+  }
+});
+
+it("invalidates a stale session when migration metadata is missing", async () => {
+  installRuntime();
+  const service = await startTestService(undefined, await encryptedEnvelope("123456", [ENTRY]));
+  const first = await pairedClient(service.url);
+  try {
+    await vi.waitFor(() => expect(first.client.getSnapshot().sync.cachedAt).toBeTypeOf("number"));
+    await expect(first.client.unlockWithPin("123456")).resolves.toEqual({ ok: true });
+  } finally {
+    first.unsubscribe();
+    first.connection.stop();
+  }
+  await chrome.storage.local.remove("stay-key.desktop-migration");
+  await chrome.storage.local.set({ "stay-key.required-auth-revision": 2 });
+
+  vi.resetModules();
+  const restarted = await connectClient(service.url);
+  try {
+    await vi.waitFor(() => expect(restarted.client.getSnapshot().unlocked).toBe(false));
+    await expect(restarted.client.unlockWithPin("123456")).resolves.toEqual({
+      ok: false,
+      reason: "stale-session",
+    });
+  } finally {
+    restarted.unsubscribe();
+    restarted.connection.stop();
   }
 });
 
@@ -274,9 +507,10 @@ it("does not restore a vault from a PUT response that arrives after reset", asyn
   const blocked = new Promise<void>((resolve) => {
     releaseResponse = resolve;
   });
+  let blockUploads = false;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const response = await request(input, init);
-    if (init?.method === "PUT") {
+    if (blockUploads && init?.method === "PUT") {
       responseReceived();
       await blocked;
     }
@@ -292,6 +526,7 @@ it("does not restore a vault from a PUT response that arrives after reset", asyn
     if (sessionId === undefined) {
       throw new Error("expected an unlocked session");
     }
+    blockUploads = true;
 
     const saving = client.saveEntries([ENTRY, { ...ENTRY, id: "entry-2" }], sessionId);
     const rejected = expect(saving).rejects.toThrow(/Desktop 不可用/);

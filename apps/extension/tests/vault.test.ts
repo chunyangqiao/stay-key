@@ -2,7 +2,11 @@ import { generateDek } from "@stay-key/core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { saveVaultPayload } from "../src/shared/vault/vault";
-import { readPersistedVault, writePersistedVault } from "../src/shared/vault/vault-storage";
+import {
+  readPersistedVault,
+  VAULT_STORAGE_KEY,
+  writePersistedVault,
+} from "../src/shared/vault/vault-storage";
 
 import type { PersistedVault } from "@stay-key/core";
 
@@ -91,5 +95,12 @@ describe("saveVaultPayload", () => {
 
     expect(saved).toBeUndefined();
     expect(await readPersistedVault()).toEqual(previous);
+  });
+
+  it("rejects malformed values read from Chrome storage", async () => {
+    installVaultStorage();
+    await chrome.storage.local.set({ [VAULT_STORAGE_KEY]: { version: 1 } });
+
+    await expect(readPersistedVault()).rejects.toThrow("保险库文件已损坏，无法读取。");
   });
 });

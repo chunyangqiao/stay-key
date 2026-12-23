@@ -8,6 +8,8 @@ export const stayKeyAppInfoSchema = z.object({
   version: z.string(),
   brandIconUrl: z.string(),
   smallIconUrl: z.string(),
+  supportsCurrentSite: z.boolean(),
+  supportsShortcuts: z.boolean(),
 });
 
 const pairingCodeSchema = z.object({
@@ -20,6 +22,7 @@ const pairedClientSummarySchema = z.object({
   clientName: z.string(),
   pairedAt: z.number(),
   lastConnectedAt: z.number().optional(),
+  lastSyncedAt: z.number().optional(),
   connected: z.boolean(),
   syncStatus: z.enum(["no-vault", "pending", "up-to-date"]),
 });
@@ -52,34 +55,49 @@ export const createPairingCodeResultSchema = z.discriminatedUnion("ok", [
 ]);
 
 export const pairDesktopResultSchema = z.discriminatedUnion("ok", [
-  z.object({ ok: z.literal(true) }),
-  z.object({
-    ok: z.literal(false),
-    error: z.enum([
-      "invalid-code",
-      "expired-code",
-      "used-code",
-      "invalid-request",
-      "unavailable",
-      "service-unavailable",
-    ]),
-  }),
+  z.object({ ok: z.literal(true) }).strict(),
+  z
+    .object({
+      ok: z.literal(false),
+      error: z.enum([
+        "invalid-code",
+        "expired-code",
+        "used-code",
+        "invalid-request",
+        "unavailable",
+        "service-unavailable",
+      ]),
+    })
+    .strict(),
 ]);
 
 export const unlockOutcomeSchema = z.discriminatedUnion("ok", [
-  z.object({ ok: z.literal(true) }),
-  z.object({
-    ok: z.literal(false),
-    reason: z.enum(["wrong-secret", "cooldown", "missing-vault", "stale-session"]),
-    remainingAttempts: z.number().optional(),
-    cooldownUntil: z.number().optional(),
-  }),
+  z.object({ ok: z.literal(true) }).strict(),
+  z
+    .object({
+      ok: z.literal(false),
+      reason: z.enum(["wrong-secret", "cooldown", "missing-vault", "stale-session"]),
+      remainingAttempts: z.number().optional(),
+      cooldownUntil: z.number().optional(),
+    })
+    .strict(),
 ]);
 
-export const stayKeyStateSchema = z.object({
+const clientResultSchema = z.union([
+  unlockOutcomeSchema,
+  createPairingCodeResultSchema,
+  pairDesktopResultSchema,
+  z.boolean(),
+  z.string(),
+  stayKeyAppInfoSchema,
+  z.undefined(),
+]);
+
+const stayKeyStateSchema = z.object({
   hydrated: z.boolean(),
   hasVault: z.boolean(),
   unlocked: z.boolean(),
+  migrationAuthorized: z.boolean(),
   sessionId: z.string().optional(),
   lockReason: z.enum(["user", "idle", "system"]).optional(),
   activeHost: z.string().optional(),
@@ -104,7 +122,7 @@ export const stayKeyClientResponseSchema = z.discriminatedUnion("ok", [
   z.object({
     ok: z.literal(true),
     state: stayKeyStateSchema,
-    result: z.unknown().optional(),
+    result: clientResultSchema.optional(),
     revision: z.number(),
   }),
   z.object({ ok: z.literal(false), error: z.string() }),

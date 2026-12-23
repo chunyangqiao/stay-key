@@ -1,10 +1,6 @@
 import { serializeEntryFile } from "@stay-key/core";
-import {
-  createInitialState,
-  type StayKeyClient,
-  type StayKeyState,
-  type UnlockOutcome,
-} from "@stay-key/ui/client";
+import { watchClientActivity } from "@stay-key/ui/activity";
+import { createInitialState } from "@stay-key/ui/client";
 import {
   stayKeyClientEventSchema,
   stayKeyClientResponseSchema,
@@ -13,10 +9,10 @@ import {
   unlockOutcomeSchema,
 } from "@stay-key/ui/client-schema";
 
-import { type ClientRequest, type ClientResult } from "./client-messages";
 import { readEntryFile, writeEntryFile } from "./entry-file-client";
 
-import type { PairDesktopResult } from "@stay-key/ui/client";
+import type { ClientRequest } from "./client-messages";
+import type { StayKeyClient, StayKeyState } from "@stay-key/ui/client";
 
 export function createChromeStayKeyClient(): StayKeyClient {
   const manifest = chrome.runtime.getManifest();
@@ -24,6 +20,8 @@ export function createChromeStayKeyClient(): StayKeyClient {
     version: manifest.version_name ?? manifest.version,
     brandIconUrl: "/icon128.png",
     smallIconUrl: "/icon48.png",
+    supportsCurrentSite: true,
+    supportsShortcuts: true,
   });
   const listeners = new Set<() => void>();
   let revision = 0;
@@ -39,10 +37,7 @@ export function createChromeStayKeyClient(): StayKeyClient {
     }
   }
 
-  async function send<T extends ClientResult>(
-    message: ClientRequest,
-    publishResponse = true,
-  ): Promise<T | undefined> {
+  async function send(message: ClientRequest, publishResponse = true) {
     const response = stayKeyClientResponseSchema.parse(await chrome.runtime.sendMessage(message));
     if (!response.ok) {
       throw new Error(response.error);
@@ -50,11 +45,11 @@ export function createChromeStayKeyClient(): StayKeyClient {
     if (publishResponse) {
       publish(response.state, response.revision);
     }
-    return response.result as T | undefined;
+    return response.result;
   }
 
   async function isAuthorized(sessionId: string): Promise<boolean> {
-    return (await send<boolean>({ type: "is-authorized", sessionId }, false)) === true;
+    return (await send({ type: "is-authorized", sessionId }, false)) === true;
   }
 
   const onMessage = (message: unknown) => {
@@ -67,7 +62,7 @@ export function createChromeStayKeyClient(): StayKeyClient {
   chrome.runtime.onMessage.addListener(onMessage);
 
   const refreshActiveHost = () => {
-    void send<string>({ type: "get-active-host" }).catch(() => undefined);
+    void send({ type: "get-active-host" }).catch(() => undefined);
   };
   chrome.tabs.onActivated.addListener(refreshActiveHost);
   chrome.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
@@ -80,7 +75,9 @@ export function createChromeStayKeyClient(): StayKeyClient {
     getSnapshot: () => state,
     subscribe(listener) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     async hydrate() {
       await send({ type: "hydrate" });
@@ -89,62 +86,46 @@ export function createChromeStayKeyClient(): StayKeyClient {
       throw new Error("请先在 Desktop 中创建保险库，再将扩展与 Desktop 配对。");
     },
     async unlockWithPin(pin) {
-      const result = await send<UnlockOutcome>({ type: "unlock-pin", pin });
+      const result = await send({ type: "unlock-pin", pin });
       return result ? unlockOutcomeSchema.parse(result) : { ok: false, reason: "stale-session" };
     },
     async unlockWithRecoveryAnswer(answer) {
-      const result = await send<UnlockOutcome>({ type: "unlock-recovery", answer });
+      const result = await send({ type: "unlock-recovery", answer });
       return result ? unlockOutcomeSchema.parse(result) : { ok: false, reason: "stale-session" };
     },
     async lock() {
       await send({ type: "lock" });
     },
     async touchActivity() {
-      return (await send<boolean>({ type: "touch-activity" }, false)) === true;
+      return (await send({ type: "touch-activity" }, false)) === true;
     },
     async checkIdleLock() {
-      return (await send<boolean>({ type: "check-idle-lock" }, false)) === true;
+      return (await send({ type: "check-idle-lock" }, false)) === true;
     },
     watchActivity(listener) {
-      const events = ["pointerdown", "keydown", "scroll", "input"] as const;
-      let lastActivityAt = 0;
-      const onActivity = () => {
-        const now = Date.now();
-        if (now - lastActivityAt < 1_000) {
-          return;
-        }
-        lastActivityAt = now;
-        listener();
-      };
-      for (const event of events) {
-        window.addEventListener(event, onActivity, { passive: true });
-      }
+      const stopWatching = watchClientActivity(listener, window);
       const interval = window.setInterval(() => {
-        void send<boolean>({ type: "check-idle-lock" }, false).catch(() => undefined);
+        void send({ type: "check-idle-lock" }, false).catch(() => undefined);
       }, 5_000);
       return () => {
-        for (const event of events) {
-          window.removeEventListener(event, onActivity);
-        }
+        stopWatching();
         window.clearInterval(interval);
       };
     },
     async saveEntries(entries, sessionId, baseEntries) {
-      return (
-        (await send<boolean>({ type: "save-entries", entries, sessionId, baseEntries })) === true
-      );
+      return (await send({ type: "save-entries", entries, sessionId, baseEntries })) === true;
     },
     async updateSettings(partial) {
-      return (await send<boolean>({ type: "update-settings", partial })) === true;
+      return (await send({ type: "update-settings", partial })) === true;
     },
     async resetPin(pin) {
-      return (await send<boolean>({ type: "reset-pin", pin })) === true;
+      return (await send({ type: "reset-pin", pin })) === true;
     },
     async updateRecoveryCredentials(question, answer) {
-      return (await send<boolean>({ type: "update-recovery", question, answer })) === true;
+      return (await send({ type: "update-recovery", question, answer })) === true;
     },
     async pairDesktop(code) {
-      const result = await send<PairDesktopResult>({ type: "pair-desktop", code });
+      const result = await send({ type: "pair-desktop", code });
       return result
         ? pairDesktopResultSchema.parse(result)
         : { ok: false, error: "service-unavailable" };
@@ -163,7 +144,7 @@ export function createChromeStayKeyClient(): StayKeyClient {
       await send({ type: "copy-text", value }, false);
     },
     async getActiveHost() {
-      const host = await send<string>({ type: "get-active-host" });
+      const host = await send({ type: "get-active-host" });
       return typeof host === "string" ? host : undefined;
     },
     async readEntryFile(sessionId) {
@@ -185,11 +166,11 @@ export function createChromeStayKeyClient(): StayKeyClient {
       return info ? stayKeyAppInfoSchema.parse(info) : state.appInfo;
     },
     async getActionShortcut() {
-      const shortcut = await send<string>({ type: "get-action-shortcut" }, false);
+      const shortcut = await send({ type: "get-action-shortcut" }, false);
       return typeof shortcut === "string" ? shortcut : undefined;
     },
     async openShortcutsPage() {
-      return (await send<boolean>({ type: "open-shortcuts" }, false)) === true;
+      return (await send({ type: "open-shortcuts" }, false)) === true;
     },
     async openExternalUrl(url) {
       await send({ type: "open-url", url }, false);

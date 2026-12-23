@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 
 import {
   assertCurrentEntries,
+  createSerialQueue,
   createVaultService,
   createVaultSession,
   DEFAULT_CLIPBOARD_CLEAR_MS,
@@ -16,21 +17,20 @@ import { panelPaths } from "@stay-key/ui/paths";
 import { partitionSettingsUpdate } from "@stay-key/ui/settings-options";
 import { z } from "zod";
 
-import {
-  CLIENT_MESSAGE_CHANNEL,
-  type ClientEvent,
-  type ClientRequest,
-  type ClientResponse,
-  type ClientResult,
-} from "@/shared/client-messages";
+import { CLIENT_MESSAGE_CHANNEL } from "@/shared/client-messages";
 
 import { saveDesktopEntryFile } from "./entry-file";
-import { createSerialQueue } from "./serial-queue";
 
 import type { EnvelopeStorage } from "./envelope-storage";
 import type { MigrationManager } from "./migration";
 import type { PairingManager } from "./pairing";
 import type { DesktopPreferences, PreferencesStorage } from "./preferences-storage";
+import type {
+  ClientEvent,
+  ClientRequest,
+  ClientResponse,
+  ClientResult,
+} from "@/shared/client-messages";
 import type {
   PersistedVault,
   VaultEntry,
@@ -66,6 +66,7 @@ const requestSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("reset-pin"), pin: z.string() }),
   z.object({ type: z.literal("reset-vault"), sessionId: z.string() }),
   z.object({ type: z.literal("update-recovery"), question: z.string(), answer: z.string() }),
+  z.object({ type: z.literal("authorize-migration") }),
   z.object({ type: z.literal("create-pairing-code") }),
   z.object({
     type: z.literal("rename-paired-client"),
@@ -134,6 +135,7 @@ export type ClientHostPorts = {
   envelopes?: EnvelopeStorage;
   serializeVault?: <T>(action: () => Promise<T>) => Promise<T>;
   withAuthRevisionBump?: <T>(action: () => Promise<T>) => Promise<T>;
+  clearMigrationArchives?: () => Promise<void>;
   now?(): number;
 };
 
@@ -152,6 +154,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
   let lockReason: LockReason | undefined;
   let pendingLocks = 0;
   let revision = 0;
+  let migrationAuthorized = false;
   let preferences: DesktopPreferences | undefined;
   const enqueue = createSerialQueue();
   // A native picker or a slow filesystem must not hold up locking the vault.
@@ -162,12 +165,26 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
     return preferences;
   }
 
+  async function ensureHydrated(force = false): Promise<void> {
+    if (session.getState().hydrated && !force) {
+      return;
+    }
+    await ensurePreferences();
+    const syncState = await ports.envelopes?.readState();
+    await session.hydrate();
+    ports.pairing?.setSyncRevision(syncState?.syncRevision);
+    if (syncState !== undefined) {
+      lastAuthRevision = Math.max(lastAuthRevision, syncState.authRevision);
+    }
+  }
+
   function snapshot(): StayKeyState {
     const state = session.getState();
     return {
       hydrated: state.hydrated,
       hasVault: state.hasVault,
       unlocked: state.unlocked,
+      migrationAuthorized,
       sessionId: state.sessionId,
       lockReason,
       activeHost: undefined,
@@ -254,6 +271,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
     pendingRemoteEnvelope = envelope;
     if (authChanged) {
       // Revoke immediately, including requests already waiting in the host queue.
+      migrationAuthorized = false;
       lockReason = undefined;
       void session.lock().catch(reportRemoteError);
     }
@@ -261,6 +279,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
   });
 
   async function lockNow(reason: LockReason): Promise<void> {
+    migrationAuthorized = false;
     if (session.getState().unlocked) {
       lockReason = reason;
     }
@@ -282,6 +301,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
   async function checkIdleNow(touch: boolean): Promise<boolean> {
     const locked = await (touch ? session.touchActivity() : session.checkIdleLock());
     if (locked) {
+      migrationAuthorized = false;
       lockReason = "idle";
       broadcast();
     }
@@ -291,6 +311,11 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
   function isAuthorized(sessionId: string): boolean {
     const state = session.getState();
     return pendingLocks === 0 && state.unlocked && state.sessionId === sessionId;
+  }
+
+  function canManageMigration(): boolean {
+    const state = session.getState();
+    return state.unlocked || (!state.hasVault && migrationAuthorized);
   }
 
   function checkEntryFileSession(sessionId: string): Promise<boolean> {
@@ -352,13 +377,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
   async function dispatch(request: ClientRequest): Promise<ClientResult> {
     switch (request.type) {
       case "hydrate": {
-        await ensurePreferences();
-        await session.hydrate();
-        const syncState = await ports.envelopes?.readState();
-        ports.pairing?.setSyncRevision(syncState?.syncRevision);
-        if (syncState !== undefined) {
-          lastAuthRevision = Math.max(lastAuthRevision, syncState.authRevision);
-        }
+        await ensureHydrated(true);
         return undefined;
       }
       case "get-app-info":
@@ -377,9 +396,18 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
       case "get-active-host":
       case "get-action-shortcut":
         return undefined;
+      case "authorize-migration": {
+        if (session.getState().hasVault) {
+          throw new Error("请通过设置管理配对");
+        }
+        migrationAuthorized = true;
+        broadcast();
+        return undefined;
+      }
       case "create-pairing-code": {
-        if (!session.getState().unlocked) {
-          throw new Error("请先解锁保险库");
+        await checkIdleNow(false);
+        if (!canManageMigration()) {
+          throw new Error(session.getState().hasVault ? "请先解锁保险库" : "请先授权迁移");
         }
         if (ports.pairing === undefined) {
           throw new Error("此客户端不支持配对码");
@@ -405,8 +433,9 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
         return undefined;
       }
       case "resolve-migration": {
-        if (!session.getState().unlocked) {
-          throw new Error("请先解锁保险库");
+        await checkIdleNow(false);
+        if (!canManageMigration()) {
+          throw new Error(session.getState().hasVault ? "请先解锁保险库" : "请先授权迁移");
         }
         if (ports.migrations === undefined) {
           throw new Error("此客户端不支持迁移");
@@ -414,18 +443,22 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
         if (ports.migrations.snapshot() === undefined) {
           throw new Error("没有待确认的迁移请求。");
         }
-        if (request.decision === "adopt-extension") {
-          lockReason = undefined;
-          await session.lock();
-        }
-        const resolved = await ports.migrations.resolve(request.decision);
+        const resolved = await ports.migrations.resolve(request.decision, canManageMigration);
         if (!resolved.ok) {
           throw new Error(
             resolved.error.code === "migration-not-found"
               ? "没有待确认的迁移请求。"
-              : "Desktop 尚无保险库，无法将它保留为权威来源。",
+              : resolved.error.code === "not-paired"
+                ? "请先解锁保险库"
+                : "Desktop 尚无保险库，无法将它保留为权威来源。",
           );
         }
+        if (request.decision === "adopt-extension") {
+          lockReason = undefined;
+          await session.lock();
+        }
+        await session.hydrate();
+        migrationAuthorized = false;
         broadcast();
         return true;
       }
@@ -440,6 +473,7 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
         return undefined;
       }
       case "create-vault": {
+        migrationAuthorized = false;
         await ensurePreferences();
         const stamp = session.stamp();
         const created = await ports.sessionStorage.runExclusive(async () => {
@@ -515,9 +549,11 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
         }
         pendingRemoteEnvelope = undefined;
         ports.migrations?.cancelPending();
+        migrationAuthorized = false;
         lockReason = undefined;
         await session.lock();
         await ports.vaultStorage.clear();
+        await ports.clearMigrationArchives?.();
         const state = await ports.envelopes?.readState();
         if (state !== undefined) {
           lastAuthRevision = Math.max(lastAuthRevision, state.authRevision);
@@ -594,9 +630,17 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
 
   function withCurrentVault<T>(action: () => Promise<T>): Promise<T> {
     return serializeVault(async () => {
+      await ensureHydrated();
       await applyPendingRemoteVault();
       return action();
     });
+  }
+
+  function withHydratedVault<T>(action: () => Promise<T>): Promise<T> {
+    return (async () => {
+      await ensureHydrated();
+      return action();
+    })();
   }
 
   function runRequest(request: ClientRequest): Promise<ClientResult> {
@@ -609,9 +653,13 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
       case "reset-pin":
       case "reset-vault":
       case "update-recovery":
+      case "create-pairing-code":
       case "rename-paired-client":
       case "revoke-paired-client":
         return withCurrentVault(() => dispatch(request));
+      case "resolve-migration":
+      case "authorize-migration":
+        return withHydratedVault(() => dispatch(request));
       default:
         return dispatch(request);
     }
@@ -648,7 +696,9 @@ export function createClientHost(ports: ClientHostPorts): ClientHost {
     },
     subscribe(listener) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 }

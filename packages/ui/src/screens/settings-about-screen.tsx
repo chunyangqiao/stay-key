@@ -13,7 +13,7 @@ export function SettingsAboutScreen() {
   const navigate = useNavigate();
   const client = useStayKeyClient();
   const { appInfo } = useStayKeyState();
-  const VERSION = appInfo.version;
+  const version = appInfo.version;
   const [showRisk, setShowRisk] = React.useState(false);
 
   return (
@@ -28,7 +28,7 @@ export function SettingsAboutScreen() {
             height={48}
             className="size-12 rounded-full"
           />
-          <h2 className="text-section font-semibold text-foreground">Stay Key</h2>
+          <h2 className="text-base font-normal text-foreground">Stay Key</h2>
           <p className="max-w-[24rem] text-meta leading-5 text-muted-foreground">
             本机密文保管站点账号与密码。凭证仅保存在本机。
           </p>
@@ -36,7 +36,7 @@ export function SettingsAboutScreen() {
 
         <div className="mt-7 flex items-center justify-between gap-3 border-y border-border py-2.5">
           <span className="text-micro text-muted-foreground">版本</span>
-          <span className="text-meta font-medium tabular-nums text-foreground">v{VERSION}</span>
+          <span className="text-meta font-medium tabular-nums text-foreground">v{version}</span>
         </div>
 
         <button

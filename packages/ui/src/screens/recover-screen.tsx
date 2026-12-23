@@ -69,7 +69,7 @@ export function RecoverScreen() {
     <Screen>
       <BrandHeader />
       <ScreenBody className="px-4 pt-9 pb-8 text-center">
-        <h2 className="text-title font-semibold text-foreground">找回访问权限</h2>
+        <h2 className="text-title font-normal text-foreground">找回访问权限</h2>
         <p className="mt-2 text-sm leading-5 text-muted-foreground">
           正确回答将保留您的保险库条目，仅重置 PIN 码
         </p>

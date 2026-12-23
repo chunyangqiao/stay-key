@@ -168,6 +168,10 @@ function setup(options: {
   let backup: PersistedVault | undefined;
   let record = options.record;
   const onVaultReplaced = vi.fn(async () => undefined);
+  const clearPendingCounters = vi.fn(async () => undefined);
+  const onVaultReset = vi.fn(async () => {
+    record = { status: "failed", reason: "declined" };
+  });
   const migration = createDesktopMigration({
     readCredential: async () => options.credential,
     readVault: async () => vault,
@@ -183,7 +187,9 @@ function setup(options: {
     writeRecord: async (next) => {
       record = next;
     },
+    clearPendingCounters,
     onVaultReplaced,
+    onVaultReset,
     serviceUrl: options.serviceUrl,
   });
   return {
@@ -195,8 +201,36 @@ function setup(options: {
     backup: () => backup,
     record: () => record,
     onVaultReplaced,
+    clearPendingCounters,
+    onVaultReset,
   };
 }
+
+it("cleans up the legacy vault when Desktop reset replaces a keep-desktop migration", async () => {
+  const service = await startMigrationService();
+  const state = setup({
+    vault: legacyVault,
+    credential,
+    record: { status: "pending", migrationId: "m-1", fingerprint: "fingerprint" },
+    serviceUrl: service.url,
+  });
+  service.setStatusReply((migrationId) => ({
+    status: 200,
+    body: {
+      migrationId,
+      status: "committed",
+      source: "desktop",
+      syncRevision: 2,
+      authRevision: 2,
+    },
+  }));
+  service.setEnvelope(undefined);
+
+  await state.migration.init();
+
+  expect(state.onVaultReset).toHaveBeenCalledOnce();
+  expect(state.record()).toEqual({ status: "failed", reason: "declined" });
+});
 
 it("requires pairing for a legacy vault and leaves it untouched", async () => {
   const service = await startMigrationService();
@@ -216,7 +250,11 @@ it("submits the complete encrypted vault after pairing and only stages it", asyn
   await state.migration.init();
 
   expect(service.submissions).toEqual([
-    { protocolVersion: SYNC_PROTOCOL_VERSION, vault: legacyVault },
+    {
+      protocolVersion: 3,
+      fingerprint: "30d8eb83c2d9550f",
+      vault: legacyVault,
+    },
   ]);
   expect(JSON.stringify(service.submissions)).not.toContain("password");
   expect(state.migration.getState()).toEqual({ status: "pending", migrationId: "m-1" });
@@ -288,7 +326,7 @@ it("keeps the original vault when the desktop cancels the migration", async () =
   }));
   await state.migration.refresh();
 
-  expect(state.migration.getState()).toEqual({ status: "failed", reason: "declined" });
+  expect(state.migration.getState()).toEqual({ status: "failed", reason: "cancelled" });
   expect(state.vault()).toEqual(legacyVault);
   expect(state.onVaultReplaced).not.toHaveBeenCalled();
 });
@@ -406,6 +444,7 @@ it("uses the loopback Desktop service when no URL is supplied", async () => {
     writeBackup: async () => undefined,
     readRecord: async () => undefined,
     writeRecord: async () => undefined,
+    clearPendingCounters: async () => undefined,
     async fetch(input) {
       calls.push(String(input));
       return new Response(JSON.stringify({ migrationId: "m-1", status: "pending" }), {

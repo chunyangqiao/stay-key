@@ -1,5 +1,9 @@
+import { vaultFingerprint } from "@stay-key/core";
 import {
   MIGRATION_SOURCES,
+  SYNC_RESET_AUTH_REVISION_HEADER,
+  SYNC_RESET_REVISION_HEADER,
+  SYNC_VAULT_RESET_HEADER,
   SYNC_PROTOCOL_VERSION,
   SYNC_PROTOCOL_VERSION_HEADER,
   parseSyncEnvelope,
@@ -16,7 +20,6 @@ import {
   migrationUrl,
   DEFAULT_DESKTOP_SERVICE_URL,
 } from "./service-url";
-import { vaultFingerprint } from "./vault-fingerprint";
 
 import type { DesktopCredential } from "./desktop-credential";
 import type { PersistedVault } from "@stay-key/core";
@@ -42,7 +45,7 @@ export function parseDesktopMigrationRecord(value: unknown): DesktopMigrationRec
   return result.success ? result.data : undefined;
 }
 
-export type DesktopMigrationPorts = {
+type DesktopMigrationPorts = {
   runExclusive?<T>(action: () => Promise<T>): Promise<T>;
   readCredential(): Promise<DesktopCredential | undefined>;
   readVault(): Promise<PersistedVault | undefined>;
@@ -51,6 +54,8 @@ export type DesktopMigrationPorts = {
   writeBackup(vault: PersistedVault): Promise<void>;
   readRecord(): Promise<DesktopMigrationRecord | undefined>;
   writeRecord(record: DesktopMigrationRecord): Promise<void>;
+  clearPendingCounters(): Promise<void>;
+  onVaultReset?(state?: { syncRevision: number; authRevision: number }): Promise<void>;
   onVaultReplaced?(): Promise<void>;
   serviceUrl?: string;
   fetch?: typeof fetch;
@@ -139,7 +144,11 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
           [SYNC_PROTOCOL_VERSION_HEADER]: String(SYNC_PROTOCOL_VERSION),
           "content-type": "application/json",
         },
-        body: JSON.stringify({ protocolVersion: SYNC_PROTOCOL_VERSION, vault }),
+        body: JSON.stringify({
+          protocolVersion: SYNC_PROTOCOL_VERSION,
+          fingerprint: vaultFingerprint(vault),
+          vault,
+        }),
       });
     } catch {
       await fail("unavailable");
@@ -165,6 +174,7 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
   }
 
   async function complete(source: MigrationSource): Promise<void> {
+    await ports.clearPendingCounters();
     await setRecord({ status: "completed", source });
     setState({ status: "completed", source });
   }
@@ -199,8 +209,27 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
     } catch {
       return false;
     }
+    if (response.status === 204 || response.headers.get(SYNC_VAULT_RESET_HEADER) === "true") {
+      await ports.onVaultReset?.();
+      record = { status: "failed", reason: "declined" };
+      setState(record);
+      return true;
+    }
     if (response.status !== 200) {
       return false;
+    }
+    const resetRevisionHeader = response.headers.get(SYNC_RESET_REVISION_HEADER);
+    if (resetRevisionHeader !== null) {
+      const syncRevision = Number(resetRevisionHeader);
+      const authHeader = response.headers.get(SYNC_RESET_AUTH_REVISION_HEADER);
+      const authRevision = authHeader === null ? 0 : Number(authHeader);
+      if (!Number.isInteger(syncRevision) || !Number.isInteger(authRevision)) {
+        return false;
+      }
+      await ports.onVaultReset?.({ syncRevision, authRevision });
+      record = { status: "failed", reason: "declined" };
+      setState(record);
+      return true;
     }
     const parsed = parseSyncEnvelope(await readJson(response));
     if (!parsed.ok) {
@@ -255,7 +284,7 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
       return;
     }
     if (status.status === "cancelled") {
-      await fail("declined");
+      await fail("cancelled");
       return;
     }
     if (status.status === "committed") {
@@ -345,7 +374,9 @@ export function createDesktopMigration(ports: DesktopMigrationPorts): DesktopMig
     },
     subscribe(listener) {
       listeners.add(listener);
-      return () => listeners.delete(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
   };
 }

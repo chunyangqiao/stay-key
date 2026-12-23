@@ -27,9 +27,9 @@ export function ConfirmDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
-        className="w-full rounded-xl border border-border bg-background p-4 shadow-lg"
+        className="w-full rounded-xl border border-border bg-background p-4 shadow-md"
       >
-        <h2 id="confirm-dialog-title" className="text-sm font-semibold text-foreground">
+        <h2 id="confirm-dialog-title" className="text-sm font-normal text-foreground">
           {title}
         </h2>
         <p className="mt-2 text-sm leading-5 text-muted-foreground">{body}</p>

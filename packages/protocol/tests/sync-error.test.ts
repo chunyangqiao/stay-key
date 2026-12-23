@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseSyncError } from "../src";
+import { parsePairingError, parseSyncError } from "../src";
 
 import type { SyncError } from "../src";
 
@@ -28,6 +28,10 @@ describe("parseSyncError", () => {
     { code: "not-paired" },
     { code: "credential-revoked" },
     { code: "service-unavailable" },
+    {
+      code: "vault-integrity-invalid",
+      issues: [{ path: "payload.ciphertext", kind: "invalid-base64" }],
+    },
   ];
 
   it.each(errors)("round-trips a $code error payload", (error) => {
@@ -42,5 +46,16 @@ describe("parseSyncError", () => {
     expect(
       parseSyncError({ code: "sync-conflict", expectedSyncRevision: -1, currentSyncRevision: 3 }),
     ).toBeUndefined();
+  });
+
+  it("rejects unknown fields instead of silently discarding protocol semantics", () => {
+    expect(parseSyncError({ code: "not-paired", retryAfter: 5 })).toBeUndefined();
+    expect(
+      parseSyncError({
+        code: "invalid-envelope",
+        issues: [{ path: "vault", kind: "missing", retry: true }],
+      }),
+    ).toBeUndefined();
+    expect(parsePairingError({ code: "pairing-code-invalid", attempts: 2 })).toBeUndefined();
   });
 });

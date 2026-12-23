@@ -3,10 +3,9 @@ import {
   DEFAULT_CURRENT_SITE_SEGMENT_ENABLED,
   DEFAULT_IDLE_LOCK_MS,
   DEFAULT_LIST_MASK_ENABLED,
-  type VaultEntry,
-  type VaultSettings,
 } from "@stay-key/core";
 
+import type { VaultEntry, VaultSettings } from "@stay-key/core";
 import type { MigrationSource, SyncConflict } from "@stay-key/protocol";
 
 export type SyncStatus = "local-only" | "unpaired" | "connecting" | "connected" | "disconnected";
@@ -15,6 +14,7 @@ export type LockReason = "user" | "idle" | "system";
 export const MIGRATION_FAILURE_REASONS = [
   "busy",
   "declined",
+  "cancelled",
   "invalid",
   "incompatible",
   "unavailable",
@@ -46,7 +46,7 @@ export type PairDesktopResult =
         | "service-unavailable";
     };
 
-export type PairingCode = {
+type PairingCode = {
   value: string;
   expiresAt: number;
 };
@@ -56,6 +56,7 @@ export type PairedClientSummary = {
   clientName: string;
   pairedAt: number;
   lastConnectedAt?: number;
+  lastSyncedAt?: number;
   connected: boolean;
   syncStatus: "no-vault" | "pending" | "up-to-date";
 };
@@ -75,12 +76,15 @@ export type StayKeyAppInfo = {
   version: string;
   brandIconUrl: string;
   smallIconUrl: string;
+  supportsCurrentSite: boolean;
+  supportsShortcuts: boolean;
 };
 
 export type StayKeyState = {
   hydrated: boolean;
   hasVault: boolean;
   unlocked: boolean;
+  migrationAuthorized: boolean;
   sessionId?: string;
   lockReason?: LockReason;
   activeHost?: string;
@@ -110,7 +114,7 @@ export type UnlockOutcome =
       cooldownUntil?: number;
     };
 
-export type CreateVaultInput = {
+type CreateVaultInput = {
   pin: string;
   recoveryQuestion: string;
   recoveryAnswer: string;
@@ -121,6 +125,7 @@ export function createInitialState(appInfo: StayKeyAppInfo): StayKeyState {
     hydrated: false,
     hasVault: false,
     unlocked: false,
+    migrationAuthorized: false,
     sessionId: undefined,
     lockReason: undefined,
     activeHost: undefined,
@@ -159,6 +164,7 @@ export type StayKeyClient = {
   resetPin(pin: string): Promise<boolean>;
   resetVault?(sessionId: string): Promise<boolean>;
   updateRecoveryCredentials(question: string, answer: string): Promise<boolean>;
+  authorizeMigration?(): Promise<void>;
   createPairingCode?(): Promise<CreatePairingCodeResult>;
   renamePairedClient?(clientId: string, clientName: string, sessionId: string): Promise<void>;
   revokePairedClient?(clientId: string, sessionId: string): Promise<void>;

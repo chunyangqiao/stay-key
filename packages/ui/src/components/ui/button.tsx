@@ -7,24 +7,22 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default:
-          "bg-primary text-primary-foreground hover:bg-primary/90 disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-100",
+        default: "bg-primary text-primary-foreground hover:bg-primary/80",
         outline: "border border-input bg-background text-foreground hover:bg-secondary",
-        secondary: "bg-secondary text-secondary-foreground hover:bg-foreground/[0.07]",
-        ghost: "text-foreground hover:bg-foreground/[0.05]",
-        quiet: "text-muted-foreground hover:bg-foreground/[0.05] hover:text-foreground",
-        destructive: "text-destructive hover:bg-destructive/[0.08]",
+        secondary:
+          "bg-secondary text-secondary-foreground hover:bg-[#e7e7e7] dark:hover:bg-[#2f2f2f]",
+        ghost: "text-foreground hover:bg-muted",
+        destructive:
+          "bg-destructive/10 text-destructive hover:bg-destructive/20 dark:bg-destructive/20 dark:hover:bg-destructive/30",
         link: "text-primary-ink underline-offset-4 hover:underline",
       },
       size: {
         default: "h-8 px-2.5",
-        xs: "h-6 px-1.5 text-xs [&_svg:not([class*='size-'])]:size-3",
-        sm: "h-7 px-2 text-xs [&_svg:not([class*='size-'])]:size-3",
-        row: "h-8 px-1.5 text-xs [&_svg:not([class*='size-'])]:size-3",
+        xs: "h-6 px-1.5 text-[0.8rem] [&_svg:not([class*='size-'])]:size-3",
+        sm: "h-7 px-2 text-[0.8rem] [&_svg:not([class*='size-'])]:size-3",
         lg: "h-9 px-3 text-sm",
         icon: "size-8",
         "icon-sm": "size-7",
-        "icon-lg": "size-9",
       },
     },
     defaultVariants: {

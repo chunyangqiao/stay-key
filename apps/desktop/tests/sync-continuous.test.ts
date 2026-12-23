@@ -3,7 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { createVaultService, encryptVaultPayload, resetPinVault } from "@stay-key/core";
+import {
+  createSerialQueue,
+  createVaultService,
+  encryptVaultPayload,
+  resetPinVault,
+} from "@stay-key/core";
 import {
   SYNC_PROTOCOL_VERSION,
   SYNC_PROTOCOL_VERSION_HEADER,
@@ -20,7 +25,6 @@ import { createClientHost } from "@/main/client-host";
 import { createFileEnvelopeStorage } from "@/main/envelope-storage";
 import { createMigrationManager } from "@/main/migration";
 import { createPairingManager } from "@/main/pairing";
-import { createSerialQueue } from "@/main/serial-queue";
 import { startSyncService } from "@/main/sync-service";
 import { createSyncedVaultStorage } from "@/main/synced-vault-storage";
 import { createFileVaultStorage } from "@/main/vault-storage";
@@ -191,7 +195,7 @@ it("Desktop 整库重置广播 vault-reset，重连仍报告重置修订", async
     state: { hasVault: false, unlocked: false, entries: [] },
   });
   expect(await resetEvent).toEqual({
-    protocolVersion: SYNC_PROTOCOL_VERSION,
+    protocolVersion: 3,
     type: "vault-reset",
     syncRevision: 3,
     authRevision: 2,
@@ -204,7 +208,7 @@ it("Desktop 整库重置广播 vault-reset，重连仍报告重置修订", async
   const resetReady = nextEvent(reconnected);
   await once(reconnected, "open");
   expect(await resetReady).toEqual({
-    protocolVersion: SYNC_PROTOCOL_VERSION,
+    protocolVersion: 3,
     type: "vault-reset",
     syncRevision: 3,
     authRevision: 2,
@@ -224,7 +228,7 @@ it("Desktop 本地保存条目后提升同步修订并广播给已配对客户�
   const ready = nextEvent(socket);
   await once(socket, "open");
   expect(await ready).toEqual({
-    protocolVersion: SYNC_PROTOCOL_VERSION,
+    protocolVersion: 3,
     type: "ready",
     syncRevision: 1,
     authRevision: 1,
@@ -238,7 +242,7 @@ it("Desktop 本地保存条目后提升同步修订并广播给已配对客户�
   });
   expect(saved.ok).toBe(true);
   expect(await updated).toEqual({
-    protocolVersion: SYNC_PROTOCOL_VERSION,
+    protocolVersion: 3,
     type: "envelope-updated",
     syncRevision: 2,
     authRevision: 1,
@@ -382,6 +386,37 @@ it("其他客户端提升认证修订后，Desktop 会话立即锁定并要求�
   );
 });
 
+it("远端认证修订会锁定 Desktop 并阻止生成配对码", async () => {
+  const active = await startAuthority();
+  authority = active;
+  await unlockedHost(active);
+  const current = await currentEnvelope(active);
+  const reader = await readOnlyService();
+  const unlocked = await reader.unlockWithPin(onboarding.pin);
+  if (!unlocked.ok) {
+    throw new Error("expected the original PIN to unlock");
+  }
+  const vault = await resetPinVault({ dek: unlocked.dek, vault: current.vault, pin: "654321" });
+
+  expect(
+    (
+      await putEnvelope(active, {
+        ...current,
+        vault,
+        authRevision: current.authRevision + 1,
+      })
+    ).status,
+  ).toBe(200);
+
+  await vi.waitFor(async () => {
+    expect((await hostSnapshot(active.host)).unlocked).toBe(false);
+  });
+  expect(await active.host.handle({ type: "create-pairing-code" })).toEqual({
+    ok: false,
+    error: "请先解锁保险库",
+  });
+});
+
 it("Desktop 用最新的加密快照更改 PIN，即使请求先于远端快照排队", async () => {
   const { preferences, started, release } = blockPreferenceUpdate();
   authority = await startAuthority({ preferences });
@@ -426,7 +461,7 @@ it("Desktop 重设 PIN 提升认证修订并广播，自身会话保持解锁", 
   const reset = await authority.host.handle({ type: "reset-pin", pin: "654321" });
   expect(reset.ok).toBe(true);
   expect(await updated).toEqual({
-    protocolVersion: SYNC_PROTOCOL_VERSION,
+    protocolVersion: 3,
     type: "envelope-updated",
     syncRevision: 2,
     authRevision: 2,
@@ -520,7 +555,7 @@ it("重连后的事件流报告最新修订", async () => {
   const ready = nextEvent(reconnected);
   await once(reconnected, "open");
   expect(await ready).toEqual({
-    protocolVersion: SYNC_PROTOCOL_VERSION,
+    protocolVersion: 3,
     type: "ready",
     syncRevision: 2,
     authRevision: 1,
@@ -551,13 +586,13 @@ it("Desktop 写入后所有已配对客户端都收到更新通知", async () =>
   const secondUpdate = nextEvent(secondSocket);
   await authority.host.handle({ type: "save-entries", entries: [ENTRY], sessionId });
   expect(await firstUpdate).toEqual({
-    protocolVersion: SYNC_PROTOCOL_VERSION,
+    protocolVersion: 3,
     type: "envelope-updated",
     syncRevision: 2,
     authRevision: 1,
   });
   expect(await secondUpdate).toEqual({
-    protocolVersion: SYNC_PROTOCOL_VERSION,
+    protocolVersion: 3,
     type: "envelope-updated",
     syncRevision: 2,
     authRevision: 1,

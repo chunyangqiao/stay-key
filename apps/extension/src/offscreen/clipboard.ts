@@ -68,7 +68,10 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, respond) => {
   clearTimer = setTimeout(() => {
     clearTimer = undefined;
     const current = readText();
-    if (current === undefined || (current === value && !writeText(""))) {
+    if (current !== undefined && current !== value) {
+      return;
+    }
+    if (!writeText("")) {
       console.error("Could not check or clear the clipboard.");
     }
   }, clearAfterMs);

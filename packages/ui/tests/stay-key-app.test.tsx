@@ -1,16 +1,24 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ThemeProvider } from "next-themes";
+import { MemoryRouter } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { clearStagedAppPath, panelPaths, stageAppPath } from "../src/paths";
+import { getErrorMessage } from "../src/error-message";
+import { clearStagedAppPath, panelPaths, sessionRegion, stageAppPath } from "../src/paths";
+import { PanelRoutes } from "../src/routes";
+import { StayKeyProvider } from "../src/state";
 import { StayKeyApp } from "../src/stay-key-app";
 
 import type { StayKeyClient, StayKeyState } from "../src/client";
 
-function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
+function fakeClient(
+  initial: Partial<StayKeyState> = {},
+): StayKeyClient & { updateState(patch: Partial<StayKeyState>): void } {
   let state: StayKeyState = {
     hydrated: true,
     hasVault: true,
     unlocked: false,
+    migrationAuthorized: false,
     sessionId: initial.unlocked ? "session-1" : undefined,
     lockReason: undefined,
     activeHost: undefined,
@@ -25,7 +33,13 @@ function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
     pinCooldownUntil: undefined,
     recoveryCooldownUntil: undefined,
     sync: { status: "local-only" },
-    appInfo: { version: "0.2.0", brandIconUrl: "/icon128.png", smallIconUrl: "/icon48.png" },
+    appInfo: {
+      version: "0.2.0",
+      brandIconUrl: "/icon128.png",
+      smallIconUrl: "/icon48.png",
+      supportsCurrentSite: true,
+      supportsShortcuts: true,
+    },
     ...initial,
   };
   let sessionNumber = initial.unlocked ? 1 : 0;
@@ -33,20 +47,31 @@ function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
   const listeners = new Set<() => void>();
   const update = (patch: Partial<StayKeyState>) => {
     state = { ...state, ...patch };
-    for (const listener of listeners) listener();
+    for (const listener of listeners) {
+      listener();
+    }
   };
   return {
     getSnapshot: () => state,
+    updateState: update,
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     hydrate: vi.fn(async () => undefined),
     createVault: vi.fn(async () =>
-      update({ hasVault: true, unlocked: true, sessionId: nextSessionId(), lockReason: undefined }),
+      update({
+        hasVault: true,
+        unlocked: true,
+        migrationAuthorized: false,
+        sessionId: nextSessionId(),
+        lockReason: undefined,
+      }),
     ),
     unlockWithPin: vi.fn<StayKeyClient["unlockWithPin"]>(async (pin) => {
-      if (pin !== "123456") return { ok: false, reason: "wrong-secret" };
+      if (pin !== "123456") {
+        return { ok: false, reason: "wrong-secret" };
+      }
       update({ unlocked: true, sessionId: nextSessionId(), lockReason: undefined });
       return { ok: true };
     }),
@@ -55,13 +80,21 @@ function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
       return { ok: true };
     }),
     lock: vi.fn(async () =>
-      update({ unlocked: false, sessionId: undefined, entries: [], lockReason: "user" }),
+      update({
+        unlocked: false,
+        migrationAuthorized: false,
+        sessionId: undefined,
+        entries: [],
+        lockReason: "user",
+      }),
     ),
     touchActivity: vi.fn(async () => true),
     checkIdleLock: vi.fn(async () => false),
     watchActivity: vi.fn(() => () => undefined),
     saveEntries: vi.fn(async (entries, sessionId) => {
-      if (sessionId !== state.sessionId) return false;
+      if (sessionId !== state.sessionId) {
+        return false;
+      }
       update({ entries });
       return true;
     }),
@@ -71,10 +104,17 @@ function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
     }),
     resetPin: vi.fn(async () => true),
     resetVault: vi.fn<NonNullable<StayKeyClient["resetVault"]>>(async () => {
-      update({ hasVault: false, unlocked: false, sessionId: undefined, entries: [] });
+      update({
+        hasVault: false,
+        unlocked: false,
+        migrationAuthorized: false,
+        sessionId: undefined,
+        entries: [],
+      });
       return true;
     }),
     updateRecoveryCredentials: vi.fn(async () => true),
+    authorizeMigration: vi.fn(async () => update({ migrationAuthorized: true })),
     pairDesktop: vi.fn<NonNullable<StayKeyClient["pairDesktop"]>>(async (code) => {
       if (code.replace(/[\s-]/g, "").toUpperCase() !== "ABCD2345") {
         return { ok: false, error: "invalid-code" };
@@ -101,6 +141,18 @@ function fakeClient(initial: Partial<StayKeyState> = {}): StayKeyClient {
 afterEach(() => {
   cleanup();
   clearStagedAppPath();
+  vi.unstubAllGlobals();
+});
+
+it("defaults cached migration routing to the connection wizard", () => {
+  expect(sessionRegion("unpaired", true, false)).toBe("connect");
+  expect(sessionRegion("unpaired", true, false, true)).toBe("locked");
+});
+
+it("uses the default error message for unknown and empty errors", () => {
+  expect(getErrorMessage(undefined)).toBe("出了点问题，请重试。");
+  expect(getErrorMessage(new Error(""))).toBe("出了点问题，请重试。");
+  expect(getErrorMessage("unknown", "fallback")).toBe("fallback");
 });
 
 it("unlocks and clears protected navigation history when locked", async () => {
@@ -166,12 +218,72 @@ it("completes onboarding through the injected client", async () => {
   });
 });
 
+it("requires explicit migration authorization before an empty Desktop can pair", async () => {
+  const client = fakeClient({
+    hasVault: false,
+    pairing: { serviceAvailable: true, credentialStorageAvailable: true, clients: [] },
+  });
+  client.createPairingCode = vi.fn<NonNullable<StayKeyClient["createPairingCode"]>>(async () => ({
+    ok: true,
+    code: { value: "ABCD2345", expiresAt: Date.now() + 60_000 },
+  }));
+
+  render(
+    <StayKeyProvider client={client}>
+      <MemoryRouter initialEntries={[panelPaths.settingsPairing]}>
+        <PanelRoutes />
+      </MemoryRouter>
+    </StayKeyProvider>,
+  );
+
+  expect(screen.getByRole("heading", { name: "Stay Key" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "已连接的设备" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "授权 Extension 迁移" }));
+
+  expect(await screen.findByRole("heading", { name: "已连接的设备" })).toBeTruthy();
+  expect(client.authorizeMigration).toHaveBeenCalledOnce();
+});
+
 it("routes an unpaired synced client to the Desktop connection wizard", async () => {
   const client = fakeClient({ hasVault: false, sync: { status: "unpaired" } });
   render(<StayKeyApp client={client} />);
 
   expect(await screen.findByRole("heading", { name: "连接 Desktop" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "开始设置" })).toBeNull();
+});
+
+it("keeps a migrated cache readable and shows its timestamp while unpaired", async () => {
+  const client = fakeClient({
+    hasVault: true,
+    unlocked: false,
+    sync: { status: "unpaired", readOnly: true, cachedAt: 1_700_000_000_000 },
+    migration: { status: "completed", source: "desktop" },
+  });
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByRole("heading", { name: "保险库已锁定" })).toBeTruthy();
+  expect(screen.getByText(/未配对 Desktop/)).toBeTruthy();
+  expect(screen.getByText(/只读/)).toBeTruthy();
+  expect(screen.getByText(/最近缓存/)).toBeTruthy();
+});
+
+it("disables re-pairing while a migrated cache is disconnected", async () => {
+  const client = fakeClient({
+    hasVault: true,
+    unlocked: true,
+    sync: { status: "disconnected", readOnly: true, cachedAt: 1_700_000_000_000 },
+    migration: { status: "completed", source: "desktop" },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+  fireEvent.click(await screen.findByRole("button", { name: /迁移到 Desktop/ }));
+
+  expect(await screen.findByRole("heading", { name: "重新连接 Desktop" })).toBeTruthy();
+  expect(screen.getByLabelText("配对码").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "连接 Desktop" }).hasAttribute("disabled")).toBe(true);
+  expect(client.pairDesktop).not.toHaveBeenCalled();
 });
 
 it("pairs with Desktop through the injected client and shows success", async () => {
@@ -227,6 +339,71 @@ it("saves an entry through the injected client", async () => {
   );
 });
 
+it("does not claim a current browser site on Desktop", async () => {
+  const client = fakeClient({ unlocked: true });
+  client.updateState({
+    appInfo: {
+      ...client.getSnapshot().appInfo,
+      supportsCurrentSite: false,
+      supportsShortcuts: false,
+    },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "保存密码" }));
+
+  expect(await screen.findByRole("heading", { name: "保存账号？" })).toBeTruthy();
+  expect(client.getActiveHost).not.toHaveBeenCalled();
+});
+
+it("redirects Desktop away from the Chrome shortcut route", async () => {
+  const client = fakeClient({ unlocked: true });
+  client.updateState({
+    appInfo: {
+      ...client.getSnapshot().appInfo,
+      supportsCurrentSite: false,
+      supportsShortcuts: false,
+    },
+  });
+  stageAppPath(panelPaths.settingsShortcuts);
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByRole("heading", { name: "设置" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "快捷操作" })).toBeNull();
+});
+
+it("allows returning to the system theme", async () => {
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({
+      matches: false,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })),
+  );
+  const client = fakeClient({ unlocked: true });
+  render(
+    <ThemeProvider
+      attribute="data-theme"
+      defaultTheme="system"
+      enableSystem
+      storageKey="stay-key-test-theme"
+    >
+      <StayKeyApp client={client} />
+    </ThemeProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+  const systemTheme = await screen.findByRole("button", { name: "跟随系统" });
+  expect(systemTheme.getAttribute("aria-pressed")).toBe("true");
+
+  fireEvent.click(screen.getByRole("button", { name: "深色" }));
+  fireEvent.click(systemTheme);
+
+  await waitFor(() => expect(systemTheme.getAttribute("aria-pressed")).toBe("true"));
+});
+
 it("renders the brand header icon from the injected app info", async () => {
   const client = fakeClient({
     unlocked: true,
@@ -234,6 +411,8 @@ it("renders the brand header icon from the injected app info", async () => {
       version: "0.2.0",
       brandIconUrl: "chrome-extension://brand/icon128.png",
       smallIconUrl: "chrome-extension://brand/icon48.png",
+      supportsCurrentSite: true,
+      supportsShortcuts: true,
     },
   });
   const { container } = render(<StayKeyApp client={client} />);
@@ -482,6 +661,90 @@ it("refuses to save an edit whose entry another client deleted", async () => {
   expect(client.saveEntries).not.toHaveBeenCalled();
 });
 
+it("refuses to save an editor opened before a remote entry update", async () => {
+  const original = {
+    id: "entry-1",
+    host: "example.com",
+    username: "alice",
+    password: "secret",
+    tags: [],
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  const client = fakeClient({
+    unlocked: true,
+    entries: [original],
+    sync: { status: "connected" },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /example\.com/ }));
+  fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+  fireEvent.change(screen.getByLabelText("密码"), { target: { value: "new-secret" } });
+  await client.saveEntries(
+    [{ ...original, password: "remote-secret", updatedAt: "2026-01-02T00:00:00.000Z" }],
+    "session-1",
+  );
+  vi.mocked(client.saveEntries).mockClear();
+  vi.mocked(client.saveEntries).mockImplementation(async () => {
+    throw new Error("保险库条目已更新");
+  });
+
+  fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+  expect(await screen.findByText("保险库条目已更新")).toBeTruthy();
+  expect(client.saveEntries).toHaveBeenCalledWith(expect.any(Array), "session-1", [
+    expect.objectContaining({ password: "secret" }),
+  ]);
+});
+
+it("opens the Chrome shortcut settings route", async () => {
+  const client = fakeClient({ unlocked: true });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: "设置" }));
+  fireEvent.click(await screen.findByRole("button", { name: /快捷操作/ }));
+
+  expect(await screen.findByRole("heading", { name: "快捷操作" })).toBeTruthy();
+  expect(await screen.findByText("未设置")).toBeTruthy();
+});
+
+it("keeps the other-site filter when the local current-site preference is off", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    activeHost: "example.com",
+    settings: {
+      idleLockMs: 120_000,
+      clipboardClearMs: 30_000,
+      listMaskEnabled: true,
+      currentSiteSegmentEnabled: false,
+    },
+  });
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByRole("radio", { name: /全部/ })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: /当前站/ })).toBeNull();
+  expect(screen.getByRole("radio", { name: /其他/ })).toBeTruthy();
+});
+
+it("hides current-site filters when no active host is available", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    activeHost: undefined,
+    appInfo: {
+      version: "0.2.0",
+      brandIconUrl: "/icon128.png",
+      smallIconUrl: "/icon48.png",
+      supportsCurrentSite: false,
+      supportsShortcuts: false,
+    },
+  });
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByRole("radio", { name: /全部/ })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: /当前站/ })).toBeNull();
+  expect(screen.queryByRole("radio", { name: /其他/ })).toBeNull();
+});
+
 it("keeps the offline status visible alongside a conflict notice", async () => {
   const client = fakeClient({
     unlocked: true,
@@ -559,8 +822,108 @@ it("disables entry editing and data import while read-only", async () => {
     true,
   );
   expect(screen.getByRole("button", { name: "导出条目" }).hasAttribute("disabled")).toBe(false);
-  expect(screen.getByRole("switch", { name: "列表掩码" }).getAttribute("aria-disabled")).toBe(
+  expect(screen.getByRole("switch", { name: "列表掩码" }).getAttribute("aria-disabled")).not.toBe(
     "true",
+  );
+});
+
+it("disables an open editor when the connection becomes read-only", async () => {
+  const client = fakeClient({
+    unlocked: true,
+    entries: [
+      {
+        id: "entry-1",
+        host: "example.com",
+        username: "alice",
+        password: "secret",
+        tags: [],
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+    sync: { status: "connected", readOnly: false },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /example\.com/ }));
+  fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+  act(() => client.updateState({ sync: { status: "disconnected", readOnly: true } }));
+
+  expect(screen.getByRole("button", { name: "保存" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByRole("button", { name: "删除" }).hasAttribute("disabled")).toBe(true);
+});
+
+it("retries a conflicted editor against the refreshed entries", async () => {
+  const original = {
+    id: "entry-1",
+    host: "example.com",
+    username: "alice",
+    password: "secret",
+    tags: [],
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  const client = fakeClient({
+    unlocked: true,
+    entries: [original],
+    sync: {
+      status: "connected",
+      conflict: { expectedSyncRevision: 1, currentSyncRevision: 2 },
+    },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /example\.com/ }));
+  fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+  fireEvent.change(screen.getByLabelText("密码"), { target: { value: "new-secret" } });
+  const refreshed = {
+    ...original,
+    password: "remote-secret",
+    updatedAt: "2026-01-02T00:00:00.000Z",
+  };
+  await client.saveEntries([refreshed], "session-1");
+  vi.mocked(client.saveEntries).mockClear();
+
+  fireEvent.click(screen.getByRole("button", { name: "重试" }));
+
+  await waitFor(() =>
+    expect(client.saveEntries).toHaveBeenCalledWith(expect.any(Array), "session-1", [
+      expect.objectContaining({ password: "remote-secret" }),
+    ]),
+  );
+});
+
+it("retries a conflicted delete against the refreshed entries", async () => {
+  const original = {
+    id: "entry-1",
+    host: "example.com",
+    username: "alice",
+    password: "secret",
+    tags: [],
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+  const client = fakeClient({
+    unlocked: true,
+    entries: [original],
+    sync: {
+      status: "connected",
+      conflict: { expectedSyncRevision: 1, currentSyncRevision: 2 },
+    },
+  });
+  render(<StayKeyApp client={client} />);
+
+  fireEvent.click(await screen.findByRole("button", { name: /example\.com/ }));
+  fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+  const refreshed = {
+    ...original,
+    password: "remote-secret",
+    updatedAt: "2026-01-02T00:00:00.000Z",
+  };
+  await client.saveEntries([refreshed], "session-1");
+  vi.mocked(client.saveEntries).mockClear();
+
+  fireEvent.click(screen.getByRole("button", { name: "删除" }));
+
+  await waitFor(() =>
+    expect(client.saveEntries).toHaveBeenCalledWith([], "session-1", [refreshed]),
   );
 });
 

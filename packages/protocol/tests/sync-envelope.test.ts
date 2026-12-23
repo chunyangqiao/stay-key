@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { SYNC_PROTOCOL_VERSION, parseSyncEnvelope } from "../src";
+import { parseSyncEnvelope } from "../src";
 
 import type { SyncEnvelope } from "../src";
 import type { PersistedVault } from "@stay-key/core";
@@ -19,7 +19,7 @@ const vault: PersistedVault = {
 };
 
 const envelope: SyncEnvelope = {
-  protocolVersion: SYNC_PROTOCOL_VERSION,
+  protocolVersion: 3,
   syncRevision: 3,
   authRevision: 1,
   vault,
@@ -67,18 +67,28 @@ describe("parseSyncEnvelope", () => {
   });
 
   it("rejects an unknown required protocol version as incompatible", () => {
-    expect(parseSyncEnvelope({ ...envelope, protocolVersion: SYNC_PROTOCOL_VERSION + 1 })).toEqual({
+    expect(parseSyncEnvelope({ ...envelope, protocolVersion: 4 })).toEqual({
       ok: false,
       error: {
         code: "protocol-incompatible",
-        supportedProtocolVersion: SYNC_PROTOCOL_VERSION,
-        receivedProtocolVersion: SYNC_PROTOCOL_VERSION + 1,
+        supportedProtocolVersion: 3,
+        receivedProtocolVersion: 4,
       },
     });
   });
 
   it("rejects a malformed protocol version", () => {
     expect(parseSyncEnvelope({ ...envelope, protocolVersion: "1" })).toEqual({
+      ok: false,
+      error: {
+        code: "invalid-envelope",
+        issues: [{ path: "protocolVersion", kind: "malformed" }],
+      },
+    });
+  });
+
+  it("rejects protocol versions below one as malformed", () => {
+    expect(parseSyncEnvelope({ ...envelope, protocolVersion: 0 })).toEqual({
       ok: false,
       error: {
         code: "invalid-envelope",

@@ -14,7 +14,7 @@ export function createTestProtector(available = true): CredentialProtector {
   return {
     isAvailable: () => available,
     encrypt: (value) =>
-      Buffer.from(TEST_PROTECTION_PREFIX + Buffer.from(value, "utf8").toString("base64")),
+      Buffer.from(`${TEST_PROTECTION_PREFIX}${Buffer.from(value, "utf8").toString("base64")}`),
     decrypt: (value) => {
       const encoded = value.toString("utf8");
       if (!encoded.startsWith(TEST_PROTECTION_PREFIX)) {
@@ -37,6 +37,8 @@ export function hostPorts(dir: string, overrides: Partial<ClientHostPorts> = {})
       version: "0.2.0",
       brandIconUrl: "/icon128.png",
       smallIconUrl: "/icon48.png",
+      supportsCurrentSite: false,
+      supportsShortcuts: false,
     }),
     openExternalUrl: async () => undefined,
     copySecret: async () => undefined,

@@ -4,7 +4,8 @@ import { toast } from "sonner";
 
 import { SyncStatusBanner } from "./components/sync-status-banner";
 import { useIdleLock } from "./hooks/use-idle-lock";
-import { clearStagedAppPath, entryPathForRegion, sessionRegion } from "./paths";
+import { useSessionRegion } from "./hooks/use-session-region";
+import { clearStagedAppPath, entryPathForRegion } from "./paths";
 import { PanelRoutes } from "./routes";
 import { StayKeyProvider, useStayKeyClient, useStayKeyState } from "./state";
 
@@ -14,7 +15,7 @@ import type { SessionRegion } from "./paths";
 function LoadingScreen() {
   return (
     <main className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
-      <div className="mx-auto flex h-full w-full max-w-app flex-col overflow-hidden">
+      <div className="flex h-full w-full max-w-app flex-col overflow-hidden">
         <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
           <span className="size-4 animate-pulse rounded-full bg-secondary motion-reduce:animate-none" />
           <span className="h-3 w-20 animate-pulse rounded-sm bg-secondary motion-reduce:animate-none" />
@@ -67,8 +68,8 @@ function SessionRouter({
 
 function HydratedApp({ onAppPathChange }: { onAppPathChange?: (path: string) => void }) {
   const client = useStayKeyClient();
-  const { hydrated, hasVault, unlocked, sessionId, sync } = useStayKeyState();
-  const region = sessionRegion(sync.status, hasVault, unlocked);
+  const { hydrated, sessionId } = useStayKeyState();
+  const region = useSessionRegion();
 
   useIdleLock();
 
@@ -82,7 +83,7 @@ function HydratedApp({ onAppPathChange }: { onAppPathChange?: (path: string) => 
 
   return (
     <main className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
-      <div className="mx-auto flex h-full w-full max-w-app flex-col overflow-hidden">
+      <div className="flex h-full w-full max-w-app flex-col overflow-hidden">
         <SyncStatusBanner />
         <SessionRouter
           key={sessionId ?? region}

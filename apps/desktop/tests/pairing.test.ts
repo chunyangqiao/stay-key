@@ -40,8 +40,8 @@ function setup(options: { available?: boolean; now?: () => number; code?: () => 
   return { credentials, pairing };
 }
 
-async function pairedSetup(available = true) {
-  const runtime = setup({ available });
+async function pairedSetup(available = true, now?: () => number) {
+  const runtime = setup({ available, now });
   const code = runtime.pairing.createCode();
   if (!code.ok) {
     throw new Error(code.error.code);
@@ -63,7 +63,7 @@ it("生成短时、单次且与 PIN 无关的配对码", () => {
   }
   expect(isPairingCode(created.code.value)).toBe(true);
   expect(created.code.value).toHaveLength(8);
-  expect(created.code.expiresAt).toBe(clock + PAIRING_CODE_TTL_MS);
+  expect(created.code.expiresAt).toBe(clock + 300_000);
 
   clock += 1;
   expect(pairing.snapshot()).toMatchObject({
@@ -199,6 +199,23 @@ it("同步服务不可用时清空待用配对码并阻止生成新码", () => {
     ok: false,
     error: { code: "pairing-unavailable" },
   });
+});
+
+it("相同同步修订也会刷新最近同步时间", async () => {
+  let clock = 1_000;
+  const { pairing, credentials, client } = await pairedSetup(true, () => clock);
+
+  pairing.setSyncRevision(3);
+  pairing.recordSync(client.clientId, 3);
+  await credentials.waitForWrites();
+  expect(credentials.list()[0]?.lastSyncedAt).toBe(1_000);
+
+  clock = 2_000;
+  pairing.recordSync(client.clientId, 3);
+  await credentials.waitForWrites();
+
+  expect(credentials.list()[0]?.lastSyncedAt).toBe(2_000);
+  expect(pairing.snapshot().clients[0]?.syncStatus).toBe("up-to-date");
 });
 
 it("损坏的配对凭据文件拒绝读取，不会被当作没有已配对客户端", async () => {

@@ -63,6 +63,37 @@ function pairingManager(available = true) {
   });
 }
 
+it("renderer 保留成功生成的配对码结果", async () => {
+  const pairing = pairingManager();
+  const host = createClientHost({ ...hostPorts(userDataDir), pairing });
+  await host.handle({ type: "authorize-migration" });
+  const client = createDesktopStayKeyClient(loopbackBridge(host));
+
+  await expect(client.createPairingCode?.()).resolves.toMatchObject({
+    ok: true,
+    code: { value: "ABCD2345" },
+  });
+});
+
+it("无保险库 Desktop 显式授权迁移后可生成配对码且不创建保险库", async () => {
+  const pairing = pairingManager();
+  const host = createClientHost({ ...hostPorts(userDataDir), pairing });
+  const bridge = loopbackBridge(host);
+  const client = createDesktopStayKeyClient(bridge);
+  render(<StayKeyApp client={client} />);
+
+  expect(await screen.findByRole("heading", { name: "Stay Key" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "授权 Extension 迁移" }));
+
+  expect(await screen.findByRole("heading", { name: "已连接的设备" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "生成配对码" }));
+  await waitFor(() => expect(screen.getByLabelText("配对码").textContent).toBe("ABCD-2345"));
+  expect(await host.handle({ type: "hydrate" })).toMatchObject({
+    ok: true,
+    state: { hasVault: false, unlocked: false, migrationAuthorized: true },
+  });
+});
+
 it("Desktop 设置中生成一次性配对码并显示已授权客户端", async () => {
   const pairing = pairingManager();
   const { host } = await unlockedApp(pairing);
@@ -95,6 +126,19 @@ it("系统凭据存储不可用时停用配对并说明原因", async () => {
   await host.handle({ type: "get-last-page" });
 });
 
+it("凭据存储不可用时优先显示凭据问题而非同步服务状态", async () => {
+  const pairing = pairingManager(false);
+  pairing.setServiceAvailable(false);
+  const { host } = await unlockedApp(pairing);
+
+  fireEvent.click(screen.getByRole("button", { name: "设置" }));
+  fireEvent.click(await screen.findByRole("button", { name: /已连接的设备/ }));
+
+  expect(await screen.findByText("系统凭据存储不可用")).toBeTruthy();
+  expect(screen.queryByText("本地同步服务未运行")).toBeNull();
+  await host.handle({ type: "get-last-page" });
+});
+
 it("可以单独重命名和撤销一个扩展，撤销前说明离线限制并要求确认", async () => {
   const pairing = pairingManager();
   const { host } = await unlockedApp(pairing);
@@ -107,6 +151,7 @@ it("可以单独重命名和撤销一个扩展，撤销前说明离线限制并�
 
   const work = within(await screen.findByRole("listitem", { name: /工作资料/ }));
   expect(work.getByText("最近连接：从未连接")).toBeTruthy();
+  expect(work.getByText("最近同步：从未同步")).toBeTruthy();
   expect(work.getByText("同步状态：尚无可同步的保险库")).toBeTruthy();
   fireEvent.click(work.getByRole("button", { name: /重命名/ }));
   fireEvent.change(work.getByRole("textbox", { name: "客户端名称" }), {

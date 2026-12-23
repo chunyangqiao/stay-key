@@ -1,8 +1,12 @@
 import { createServer } from "node:http";
 
+import { validateVaultIntegrity } from "@stay-key/core";
 import {
   SYNC_PROTOCOL_VERSION,
   SYNC_PROTOCOL_VERSION_HEADER,
+  SYNC_COUNTER_OPERATION_HEADER,
+  SYNC_RESET_AUTH_REVISION_HEADER,
+  SYNC_RESET_REVISION_HEADER,
   SYNC_SERVICE_HOST,
   SYNC_SERVICE_PATHS,
   SYNC_VAULT_RESET_HEADER,
@@ -18,6 +22,7 @@ import type { ClientCredentialStore } from "./client-credentials";
 import type { EnvelopeState, EnvelopeStorage } from "./envelope-storage";
 import type { MigrationManager } from "./migration";
 import type { PairingManager } from "./pairing";
+import type { PersistedVault } from "@stay-key/core";
 import type {
   MigrationStageError,
   NotPairedError,
@@ -29,6 +34,7 @@ import type {
   SyncMigrationRequest,
   SyncMigrationSubmission,
   SyncServiceHealth,
+  VaultIntegrityInvalidError,
 } from "@stay-key/protocol";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
@@ -39,13 +45,24 @@ const MALFORMED_ENVELOPE: SyncEnvelopeParseError = {
   issues: [{ path: "", kind: "malformed" }],
 };
 
+function isAllowedSyncOrigin(origin: string | undefined): boolean {
+  if (origin === undefined) {
+    return true;
+  }
+  try {
+    return new URL(origin).protocol === "chrome-extension:";
+  } catch {
+    return false;
+  }
+}
+
 export type SyncService = {
   readonly host: string;
   readonly port: number;
   stop: () => Promise<void>;
 };
 
-export type SyncServiceOptions = {
+type SyncServiceOptions = {
   storage: EnvelopeStorage;
   credentials: ClientCredentialStore;
   pairing: PairingManager;
@@ -54,19 +71,26 @@ export type SyncServiceOptions = {
   port: number;
 };
 
-type CommitResult = { ok: true; envelope: SyncEnvelope } | { ok: false; error: SyncConflictError };
+type CommitResult =
+  | { ok: true; envelope: SyncEnvelope }
+  | { ok: false; error: SyncConflictError | VaultIntegrityInvalidError };
+
+function readBearerToken(request: IncomingMessage): string | undefined {
+  const header = request.headers.authorization;
+  if (typeof header !== "string") {
+    return undefined;
+  }
+  const token = /^Bearer\s+(?<token>.+)$/i.exec(header)?.groups?.token?.trim();
+  return token === undefined || token.length === 0 ? undefined : token;
+}
 
 export async function startSyncService(options: SyncServiceOptions): Promise<SyncService> {
   const { storage, credentials, pairing, migrations, serialize } = options;
   await credentials.init();
 
   function findAuthorizedClient(request: IncomingMessage) {
-    const header = request.headers.authorization;
-    if (typeof header !== "string") {
-      return undefined;
-    }
-    const token = /^Bearer\s+(.+)$/i.exec(header)?.[1]?.trim();
-    return token === undefined || token.length === 0 ? undefined : credentials.find(token);
+    const token = readBearerToken(request);
+    return token === undefined ? undefined : credentials.find(token);
   }
 
   function findEventsClient(request: IncomingMessage) {
@@ -77,6 +101,14 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
       return undefined;
     }
     return credentials.find(token);
+  }
+
+  function sendAuthorizationError(request: IncomingMessage, response: ServerResponse): void {
+    const token = readBearerToken(request);
+    sendJson(response, 401, {
+      code:
+        token !== undefined && credentials.isRevoked(token) ? "credential-revoked" : "not-paired",
+    });
   }
 
   function requestProtocolVersion(request: IncomingMessage): number {
@@ -100,6 +132,7 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
     request: IncomingMessage,
     response: ServerResponse,
     envelope: SyncEnvelope,
+    state?: EnvelopeState,
   ) {
     response.once("finish", () => {
       const client = findAuthorizedClient(request);
@@ -107,11 +140,37 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
         pairing.recordSync(client.clientId, envelope.syncRevision);
       }
     });
-    sendJson(response, 200, envelope);
+    const resetHeaders: Record<string, string> =
+      state?.lastResetRevision !== undefined && state.lastResetRevision < envelope.syncRevision
+        ? {
+            [SYNC_RESET_REVISION_HEADER]: String(state.lastResetRevision),
+            [SYNC_RESET_AUTH_REVISION_HEADER]: String(
+              state.lastResetAuthRevision ?? state.authRevision,
+            ),
+          }
+        : {};
+    sendJson(response, 200, envelope, resetHeaders);
   }
 
-  async function commit(submitted: SyncEnvelope): Promise<CommitResult> {
+  async function commit(submitted: SyncEnvelope, operationId?: string): Promise<CommitResult> {
     const current = await storage.readState();
+    if (operationId !== undefined && current.counterOperationIds?.includes(operationId)) {
+      const envelope = await storage.read();
+      if (envelope !== undefined) {
+        return { ok: true, envelope };
+      }
+    }
+    if (operationId !== undefined && isCounterReset(submitted.vault)) {
+      const currentEnvelope = await storage.read();
+      if (currentEnvelope !== undefined && isCounterReset(currentEnvelope.vault)) {
+        await storage.recordCounterOperation(operationId);
+        return { ok: true, envelope: currentEnvelope };
+      }
+    }
+    const integrityIssues = validateVaultIntegrity(submitted.vault);
+    if (integrityIssues.length > 0) {
+      return { ok: false, error: { code: "vault-integrity-invalid", issues: integrityIssues } };
+    }
     const currentRevision = current.syncRevision;
     const currentAuthRevision = current.authRevision;
     if (
@@ -134,7 +193,10 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
       authRevision: submitted.authRevision,
       vault: submitted.vault,
     };
-    await storage.write(next);
+    await storage.write(
+      next,
+      operationId === undefined ? undefined : { counterOperationId: operationId },
+    );
     return { ok: true, envelope: next };
   }
 
@@ -149,6 +211,11 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
       sendJson(response, 200, {
         protocolVersion: SYNC_PROTOCOL_VERSION,
       } satisfies SyncServiceHealth);
+      return;
+    }
+
+    if (!isAllowedSyncOrigin(request.headers.origin)) {
+      sendJson(response, 403, { code: "origin-not-allowed" });
       return;
     }
 
@@ -183,7 +250,7 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
         return;
       }
       if (findAuthorizedClient(request) === undefined) {
-        sendJson(response, 401, { code: "not-paired" });
+        sendAuthorizationError(request, response);
         return;
       }
       if (!hasSupportedProtocol(request)) {
@@ -197,7 +264,7 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
       }
       const client = findAuthorizedClient(request);
       if (client === undefined) {
-        sendJson(response, 401, { code: "not-paired" });
+        sendAuthorizationError(request, response);
         return;
       }
       const staged = await migrations.stage(
@@ -221,7 +288,7 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
         return;
       }
       if (findAuthorizedClient(request) === undefined) {
-        sendJson(response, 401, { code: "not-paired" });
+        sendAuthorizationError(request, response);
         return;
       }
       if (!hasSupportedProtocol(request)) {
@@ -235,7 +302,17 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
         sendJson(response, 404, { code: "migration-not-found" });
         return;
       }
+      const state = await storage.readState();
       const status = migrations.status(migrationId);
+      if (
+        state.reset ||
+        (status?.status === "committed" &&
+          state.lastResetRevision !== undefined &&
+          status.syncRevision <= state.lastResetRevision)
+      ) {
+        sendJson(response, 404, { code: "migration-not-found" });
+        return;
+      }
       if (status === undefined) {
         sendJson(response, 404, { code: "migration-not-found" });
         return;
@@ -246,7 +323,7 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
 
     if (pathname === SYNC_SERVICE_PATHS.envelope) {
       if (findAuthorizedClient(request) === undefined) {
-        sendJson(response, 401, { code: "not-paired" });
+        sendAuthorizationError(request, response);
         return;
       }
       if (!hasSupportedProtocol(request)) {
@@ -260,13 +337,13 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
           const envelope = state.reset ? undefined : await storage.read();
           const client = findAuthorizedClient(request);
           if (client === undefined) {
-            sendJson(response, 401, { code: "not-paired" });
+            sendAuthorizationError(request, response);
           } else if (envelope === undefined) {
             pairing.setSyncRevision(state.syncRevision);
             sendEmpty(response, 204, state.reset);
           } else {
             pairing.setSyncRevision(envelope.syncRevision);
-            sendEnvelope(request, response, envelope);
+            sendEnvelope(request, response, envelope, state);
           }
         });
         return;
@@ -281,15 +358,32 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
         await serialize(async () => {
           const client = findAuthorizedClient(request);
           if (client === undefined) {
-            sendJson(response, 401, { code: "not-paired" });
+            sendAuthorizationError(request, response);
             return;
           }
-          const result = await commit(parsed.envelope);
+          const operationIdHeader = request.headers[SYNC_COUNTER_OPERATION_HEADER];
+          if (
+            operationIdHeader !== undefined &&
+            (typeof operationIdHeader !== "string" ||
+              operationIdHeader.length === 0 ||
+              operationIdHeader.length > 128)
+          ) {
+            sendJson(response, 400, {
+              code: "invalid-envelope",
+              issues: [{ path: "counterOperationId", kind: "malformed" }],
+            });
+            return;
+          }
+          const result = await commit(
+            parsed.envelope,
+            typeof operationIdHeader === "string" ? operationIdHeader : undefined,
+          );
           if (!result.ok) {
-            sendJson(response, 409, result.error);
+            sendJson(response, result.error.code === "sync-conflict" ? 409 : 400, result.error);
             return;
           }
-          sendEnvelope(request, response, result.envelope);
+          const state = await storage.readState();
+          sendEnvelope(request, response, result.envelope, state);
         });
         return;
       }
@@ -330,6 +424,10 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
     server,
     path: SYNC_SERVICE_PATHS.events,
     verifyClient(info, done) {
+      if (!isAllowedSyncOrigin(info.origin)) {
+        done(false, 403);
+        return;
+      }
       const url = new URL(info.req.url ?? "/", `http://${SYNC_SERVICE_HOST}`);
       const protocolVersion = url.searchParams.get(SYNC_WEBSOCKET_PROTOCOL_VERSION_PARAM);
       if (protocolVersion !== String(SYNC_PROTOCOL_VERSION)) {
@@ -356,6 +454,20 @@ export async function startSyncService(options: SyncServiceOptions): Promise<Syn
     void serialize(async () => {
       const state = await storage.readState();
       if (socket.readyState === WebSocket.OPEN) {
+        const clientRevision = pairing.getSyncRevision(client.clientId) ?? 0;
+        if (
+          !state.reset &&
+          state.lastResetRevision !== undefined &&
+          clientRevision < state.lastResetRevision
+        ) {
+          const resetEvent: SyncEvent = {
+            protocolVersion: SYNC_PROTOCOL_VERSION,
+            type: "vault-reset",
+            syncRevision: state.lastResetRevision,
+            authRevision: state.lastResetAuthRevision ?? state.authRevision,
+          };
+          socket.send(JSON.stringify(resetEvent));
+        }
         const event: SyncEvent = {
           protocolVersion: SYNC_PROTOCOL_VERSION,
           type: state.reset ? "vault-reset" : "ready",
@@ -517,12 +629,27 @@ function pairingErrorStatus(error: PairingError): number {
   }
 }
 
-function sendJson(response: ServerResponse, status: number, body: unknown): void {
+function isCounterReset(vault: PersistedVault): boolean {
+  return (
+    vault.masterFailCount === 0 &&
+    vault.masterCooldownUntil === undefined &&
+    vault.recoveryFailCount === 0 &&
+    vault.recoveryCooldownUntil === undefined
+  );
+}
+
+function sendJson(
+  response: ServerResponse,
+  status: number,
+  body: object,
+  headers: Record<string, string> = {},
+): void {
   const payload = JSON.stringify(body);
   response.writeHead(status, {
     "content-type": "application/json",
     "content-length": Buffer.byteLength(payload),
     "cache-control": "no-store",
+    ...headers,
   });
   response.end(payload);
 }

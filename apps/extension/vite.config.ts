@@ -14,7 +14,11 @@ import manifest from "./manifest.config.ts";
 import type { CrxPlugin } from "@crxjs/vite-plugin";
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
-const clipboardPage = "src/offscreen/clipboard.html";
+const CLIPBOARD_PAGE = "src/offscreen/clipboard.html";
+const fontLicense = await readFile(
+  fileURLToPath(import.meta.resolve("@stay-key/assets/fonts/LICENSE")),
+  "utf8",
+);
 const sharedIconsDir = path.dirname(
   fileURLToPath(import.meta.resolve("@stay-key/assets/icons/icon16.png")),
 );
@@ -24,9 +28,9 @@ const devClipboardPage: CrxPlugin = {
   apply: "serve",
   // The offscreen document must load directly, not through CRXJS's dev HTML loader.
   configureServer(server) {
-    server.middlewares.use(`/${clipboardPage}`, (_request, response, next) => {
+    server.middlewares.use(`/${CLIPBOARD_PAGE}`, (_request, response, next) => {
       void (async () => {
-        const html = await readFile(path.join(rootDir, clipboardPage), "utf8");
+        const html = await readFile(path.join(rootDir, CLIPBOARD_PAGE), "utf8");
         response.setHeader("Content-Type", "text/html; charset=utf-8");
         response.end(html);
       })().catch(next);
@@ -35,8 +39,8 @@ const devClipboardPage: CrxPlugin = {
   async renderCrxManifest() {
     this.emitFile({
       type: "asset",
-      fileName: clipboardPage,
-      source: await readFile(path.join(rootDir, clipboardPage), "utf8"),
+      fileName: CLIPBOARD_PAGE,
+      source: await readFile(path.join(rootDir, CLIPBOARD_PAGE), "utf8"),
     });
   },
 };
@@ -44,13 +48,19 @@ const devClipboardPage: CrxPlugin = {
 export default defineConfig({
   publicDir: sharedIconsDir,
   build: {
-    rollupOptions: { input: { clipboard: path.join(rootDir, clipboardPage) } },
+    rollupOptions: { input: { clipboard: path.join(rootDir, CLIPBOARD_PAGE) } },
   },
   plugins: [
     react(),
     tailwindcss(),
     crx({ manifest }),
     devClipboardPage,
+    {
+      name: "stay-key-font-license",
+      generateBundle() {
+        this.emitFile({ type: "asset", fileName: "FONT-LICENSE.txt", source: fontLicense });
+      },
+    },
     zip({
       outDir: path.resolve(rootDir, "../../release"),
       outFileName: `stay-key-${rootPkg.version}.zip`,

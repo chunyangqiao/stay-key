@@ -1,14 +1,14 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { createSerialQueue } from "@stay-key/core";
 import { SYNC_PROTOCOL_VERSION } from "@stay-key/protocol";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { writeFileAtomic } from "@/main/atomic-file";
 import { createFileEnvelopeStorage } from "@/main/envelope-storage";
-import { createMigrationManager } from "@/main/migration";
-import { createSerialQueue } from "@/main/serial-queue";
+import { clearMigrationArchives, createMigrationManager } from "@/main/migration";
 import { createFileVaultStorage } from "@/main/vault-storage";
 
 import type { EnvelopeStorage } from "@/main/envelope-storage";
@@ -115,7 +115,7 @@ it("adopts the staged vault only after confirmation and archives the replaced va
   await stage(extensionVault);
   expect(await storage.read()).toMatchObject({ syncRevision: 4, vault: desktopVault });
 
-  const resolved = await migrations.resolve("adopt-extension");
+  const resolved = await migrations.resolve("adopt-extension", () => true);
   expect(resolved).toMatchObject({
     ok: true,
     status: {
@@ -139,7 +139,7 @@ it("keeps the desktop vault when the user chooses it and leaves the extension co
   await seedDesktop(desktopVault);
   await stage(extensionVault);
 
-  const resolved = await migrations.resolve("keep-desktop");
+  const resolved = await migrations.resolve("keep-desktop", () => true);
   expect(resolved).toMatchObject({
     ok: true,
     status: { status: "committed", source: "desktop", syncRevision: 4, authRevision: 2 },
@@ -152,7 +152,7 @@ it("cancels a staged migration without touching either vault", async () => {
   await seedDesktop(desktopVault);
   await stage(extensionVault);
 
-  expect(await migrations.resolve("cancel")).toMatchObject({
+  expect(await migrations.resolve("cancel", () => true)).toMatchObject({
     ok: true,
     status: { status: "cancelled" },
   });
@@ -208,10 +208,62 @@ it("allows one pending migration and lets the same client replace its own reques
 it("refuses to keep an empty desktop vault as the authoritative source", async () => {
   await stage(extensionVault);
 
-  expect(await migrations.resolve("keep-desktop")).toEqual({
+  expect(await migrations.resolve("keep-desktop", () => true)).toEqual({
     ok: false,
     error: { code: "migration-decision-invalid" },
   });
   expect(migrations.status("m-1")).toEqual({ status: "pending" });
   expect(await storage.read()).toBeUndefined();
+});
+
+it("rechecks authorization before committing a staged vault", async () => {
+  await seedDesktop(desktopVault);
+  let authorized = true;
+  const discarded: string[] = [];
+  let releaseRetain = () => {};
+  let markRetainStarted = () => {};
+  const retained = new Promise<void>((resolve) => {
+    releaseRetain = resolve;
+  });
+  const retainStarted = new Promise<void>((resolve) => {
+    markRetainStarted = resolve;
+  });
+  const migrations = createMigrationManager({
+    storage,
+    serialize,
+    retainVault: async () => {
+      markRetainStarted();
+      await retained;
+    },
+    discardRetainedVault: async (migrationId) => {
+      discarded.push(migrationId);
+    },
+    createId: () => `m-${String(++counter)}`,
+    now: () => 1_000,
+  });
+  await migrations.stage(
+    { clientId: "client-1", clientName: "Chrome 扩展", vault: extensionVault },
+    () => true,
+  );
+
+  const resolving = migrations.resolve("adopt-extension", () => authorized);
+  await retainStarted;
+  authorized = false;
+  releaseRetain();
+
+  expect(await resolving).toEqual({ ok: false, error: { code: "not-paired" } });
+  expect(await storage.read()).toMatchObject({ syncRevision: 4, vault: desktopVault });
+  expect(migrations.snapshot()).toBeDefined();
+  expect(migrations.status("m-1")).toEqual({ status: "pending" });
+  expect(discarded).toEqual(["m-1"]);
+});
+
+it("removes migration archives without deleting unrelated files", async () => {
+  await writeFileAtomic(path.join(dir, "vault.before-migration-m-1.json"), "archived");
+  await writeFileAtomic(path.join(dir, "vault.before-migration-m-2.json.tmp"), "temporary");
+  await writeFileAtomic(path.join(dir, "vault.json"), "authoritative");
+
+  await clearMigrationArchives(dir);
+
+  expect((await readdir(dir)).sort()).toEqual(["vault.json"]);
 });

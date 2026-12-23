@@ -19,6 +19,9 @@ function statusLabel(status: SyncStatus): string {
   if (status === "connecting") {
     return "正在连接 Desktop…";
   }
+  if (status === "unpaired") {
+    return "未配对 Desktop";
+  }
   return "Desktop 离线";
 }
 
@@ -27,7 +30,7 @@ export function SyncStatusBanner() {
   const sync = useStayKeyState((state) => state.sync);
   const [refreshing, setRefreshing] = React.useState(false);
 
-  if (sync.status === "local-only" || sync.status === "unpaired") {
+  if (sync.status === "local-only" || (sync.status === "unpaired" && sync.cachedAt === undefined)) {
     return null;
   }
 
@@ -54,7 +57,7 @@ export function SyncStatusBanner() {
       type="button"
       variant="ghost"
       size="sm"
-      className="h-6 shrink-0 gap-1 px-2 text-meta"
+      className="shrink-0 gap-1 px-2"
       disabled={refreshing}
       onClick={() => void refresh()}
     >

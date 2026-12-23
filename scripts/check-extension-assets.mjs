@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -6,7 +7,9 @@ import { chromeExtensionVersion } from "./chrome-extension-version.mjs";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = path.join(rootDir, "apps/extension/dist");
-const sourceDir = path.join(rootDir, "packages/assets/icons");
+const requireFromExtension = createRequire(path.join(rootDir, "apps/extension/package.json"));
+const sourceDir = path.dirname(requireFromExtension.resolve("@stay-key/assets/icons/icon16.png"));
+const sourceLicensePath = requireFromExtension.resolve("@stay-key/assets/fonts/LICENSE");
 
 const manifest = JSON.parse(await readFile(path.join(distDir, "manifest.json"), "utf8"));
 const productPackage = JSON.parse(await readFile(path.join(rootDir, "package.json"), "utf8"));
@@ -41,4 +44,13 @@ for (const iconPath of iconPaths) {
   }
 }
 
-console.log(`Verified ${iconPaths.size} manifest icons against shared assets.`);
+const builtLicense = await readFile(path.join(distDir, "FONT-LICENSE.txt"), "utf8");
+const sourceLicense = await readFile(sourceLicensePath, "utf8");
+if (builtLicense !== sourceLicense) {
+  console.error("Built FONT-LICENSE.txt differs from packages/assets/fonts/LICENSE.");
+  process.exit(1);
+}
+
+console.log(
+  `Verified ${iconPaths.size} manifest icons and the font license against shared assets.`,
+);

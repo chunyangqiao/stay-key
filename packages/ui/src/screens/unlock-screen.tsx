@@ -74,7 +74,7 @@ export function UnlockScreen() {
     <Screen>
       <ScreenBody className="flex flex-col items-center justify-center px-4 pt-10 pb-14">
         <img src={appInfo.brandIconUrl} alt="" width={64} height={64} className="size-16" />
-        <h2 className="mt-4 text-center text-title font-semibold text-foreground">保险库已锁定</h2>
+        <h2 className="mt-4 text-center text-title font-normal text-foreground">保险库已锁定</h2>
         <p className="mt-2 text-center text-sm text-muted-foreground">请输入 6 位数字 PIN 码</p>
 
         <PinOtp

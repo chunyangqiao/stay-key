@@ -1,5 +1,7 @@
+import { rm } from "node:fs/promises";
 import path from "node:path";
 
+import { createSerialQueue } from "@stay-key/core";
 import { SYNC_SERVICE_PORT } from "@stay-key/protocol";
 import { app, clipboard, dialog, ipcMain, powerMonitor, shell } from "electron";
 
@@ -11,12 +13,12 @@ import { createFileClientCredentialStore } from "./client-credentials";
 import { createClientHost } from "./client-host";
 import { createSecretClipboard } from "./clipboard";
 import { createFileEnvelopeStorage } from "./envelope-storage";
+import { createIdleLockMonitor } from "./idle-lock";
 import { createAppLifecycle } from "./lifecycle";
-import { createMigrationManager } from "./migration";
+import { clearMigrationArchives, createMigrationManager } from "./migration";
 import { createPairingManager } from "./pairing";
 import { createPreferencesStorage } from "./preferences-storage";
 import { createSafeStorageProtector } from "./safe-storage";
-import { createSerialQueue } from "./serial-queue";
 import { createMemorySessionStorage } from "./session-storage";
 import { startSyncService } from "./sync-service";
 import { createSyncedVaultStorage } from "./synced-vault-storage";
@@ -37,10 +39,16 @@ function appInfo(): StayKeyAppInfo {
   return {
     version: app.getVersion(),
     ...resolveAssetUrls({ devServerUrl: MAIN_WINDOW_VITE_DEV_SERVER_URL, rendererDir }),
+    supportsCurrentSite: false,
+    supportsShortcuts: false,
   };
 }
 
 async function start(): Promise<void> {
+  if (!app.requestSingleInstanceLock()) {
+    app.quit();
+    return;
+  }
   await app.whenReady();
   const userDataDir = app.getPath("userData");
   const preferences = createPreferencesStorage(path.join(userDataDir, "preferences.json"));
@@ -96,6 +104,8 @@ async function start(): Promise<void> {
         path.join(userDataDir, `vault.before-migration-${migrationId}.json`),
         JSON.stringify(vault),
       ),
+    discardRetainedVault: (migrationId) =>
+      rm(path.join(userDataDir, `vault.before-migration-${migrationId}.json`), { force: true }),
   });
   const syncService = await startSyncService({
     storage: envelopeStorage,
@@ -138,6 +148,7 @@ async function start(): Promise<void> {
     envelopes: envelopeStorage,
     serializeVault: serialize,
     withAuthRevisionBump: (action) => syncedVaultStorage.withAuthRevisionBump(action),
+    clearMigrationArchives: () => clearMigrationArchives(userDataDir),
   });
   ipcMain.handle(CLIENT_REQUEST_CHANNEL, (_event, payload: unknown) => host.handle(payload));
   host.subscribe((event) => {
@@ -149,9 +160,20 @@ async function start(): Promise<void> {
   const reportLockFailure = () => console.error("Could not clear the unlocked vault session.");
   powerMonitor.on("lock-screen", () => void host.lock("system").catch(reportLockFailure));
   powerMonitor.on("suspend", () => void host.lock("system").catch(reportLockFailure));
-  const idleTimer = setInterval(() => {
-    void host.checkIdleLock().catch(reportLockFailure);
-  }, IDLE_CHECK_INTERVAL_MS);
+  const stopIdleLockMonitor = createIdleLockMonitor(
+    {
+      isFocused: () => mainWindow.isFocused(),
+      getSystemIdleSeconds: () => powerMonitor.getSystemIdleTime(),
+      touchActivity: async () => {
+        await host.handle({ type: "touch-activity" });
+      },
+      checkIdleLock: async () => {
+        await host.checkIdleLock();
+      },
+      reportFailure: reportLockFailure,
+    },
+    IDLE_CHECK_INTERVAL_MS,
+  );
 
   mainWindow.on("close", (event) => {
     if (lifecycle.interceptClose()) {
@@ -166,11 +188,19 @@ async function start(): Promise<void> {
   });
 
   app.on("activate", () => lifecycle.show());
-  app.on("before-quit", () => {
+  app.on("second-instance", () => lifecycle.show());
+  let quitCleanupStarted = false;
+  app.on("before-quit", (event) => {
+    if (quitCleanupStarted) {
+      return;
+    }
+    quitCleanupStarted = true;
+    event.preventDefault();
     lifecycle.beginQuit();
-    clearInterval(idleTimer);
+    stopIdleLockMonitor();
     tray.destroy();
     void syncService?.stop();
+    void secretClipboard.clearPending().finally(() => app.quit());
   });
   // Subscribing opts out of Electron's default quit, so the tray keeps the process alive.
   app.on("window-all-closed", () => undefined);

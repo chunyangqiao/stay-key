@@ -2,7 +2,7 @@ import * as React from "react";
 
 import type { StayKeyClient, StayKeyState } from "./client";
 
-const StayKeyContext = React.createContext<StayKeyClient | null>(null);
+const StayKeyContext = React.createContext<StayKeyClient | undefined>(undefined);
 
 export function StayKeyProvider({
   client,
