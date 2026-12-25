@@ -1,7 +1,7 @@
-export type ActiveTabInfo = { kind: "host"; host: string } | { kind: "none" };
+type ActiveTabInfo = { kind: "host"; host: string } | { kind: "none" };
 
 /** Best-effort current tab hostname for Side Panel (main frame document URL). */
-export async function readActiveTabInfo(): Promise<ActiveTabInfo> {
+async function readActiveTabInfo(): Promise<ActiveTabInfo> {
   try {
     const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
     const url = tabs[0]?.url;

@@ -72,6 +72,16 @@ export function Home() {
 }
 ```
 
+## Visual
+
+Colour, contrast, and typography in `packages/ui` follow
+[DESIGN.md](../../DESIGN.md). It fixes each colour role to a surface and
+records the measured ratio, so a pairing that passes on one surface fails on
+another.
+
+Read it when a change adds or edits colour, background, or text-size classes
+in a screen or component. Review checks every such hunk against it.
+
 ## Imports
 
 Separate import groups with a blank line. Use `import type` for a binding
@@ -130,10 +140,42 @@ When a function produces no value, exit with `return`, including an early
 exit. When it produces a value and has nothing to give, return `undefined`,
 unless that absence is `null` for a reason listed under Types.
 
+## Testing
+
+Exercise an injected port's fallback path. When a parameter has a default — a
+service URL, clock, id generator, or feature flag — at least one test must run
+through that default. Tests that always supply the value leave the production
+path unverified.
+
+Extension sync singletons (`chromeDesktopConnection`, `chromeDesktopMigration`)
+bind `DEFAULT_DESKTOP_SERVICE_URL`. A test that talks to a harness on an
+ephemeral port must inject that URL through `createChromeDesktopConnection(url)`
+and `createChromeDesktopMigration(url)`; the singletons otherwise reach the
+default port and fail as `unavailable` without submitting anything.
+
+The `ui` package tests run without jest-dom. Assert DOM state through attributes
+(`hasAttribute("disabled")`, `getAttribute("aria-disabled")`), not matcher
+extensions. Base UI renders a switch as a `span[role="switch"]` carrying
+`aria-disabled`, not a native `disabled` attribute.
+
+When asserting that serialized encrypted material lacks a secret substring,
+choose numeric fixtures (timestamps, ids) that cannot collide with that
+substring: a `cachedAt` of `123456` serializes into the PIN `"123456"` and fails
+the assertion by coincidence.
+
+Keep expected values independent when a test verifies a public contract such
+as artifact names or protocol wire values. Importing the production constant
+into the assertion makes the test unable to detect drift in that constant.
+
 ## General
 
 Use a helper that already exists before adding a second implementation.
 Import each module once.
+
+Workspace-related scripts must use `scripts/list-workspace-packages.mjs` so
+`pnpm-workspace.yaml` remains the authoritative package list. Node scripts must
+import protocol values from `@stay-key/protocol/constants` instead of scanning
+TypeScript source.
 
 Prefer a named capture group in a regular expression.
 

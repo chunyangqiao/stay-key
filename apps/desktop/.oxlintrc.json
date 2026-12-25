@@ -1,0 +1,31 @@
+{
+  "jsPlugins": [{ "name": "stay-key", "specifier": "./oxlint-plugin.mjs" }],
+  "rules": {
+    "stay-key/no-receiver-bind": "error",
+    "stay-key/no-hand-rolled-atomic-write": "error"
+  },
+  "overrides": [
+    {
+      "files": ["src/main/atomic-file.ts"],
+      "rules": {
+        "stay-key/no-hand-rolled-atomic-write": "off"
+      }
+    },
+    {
+      "files": ["src/renderer/**", "src/shared/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["electron", "electron/*", "node", "node:*"],
+                "message": "Electron and Node APIs belong in the Desktop main and preload adapters."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,49 +1,88 @@
-import { AES_KEY_BITS } from "../constants";
-import { fromBase64, toBase64 } from "../bytes";
+import { createVaultSession } from "@stay-key/core";
+
+import { readPersistedVault } from "../vault/vault-storage";
+
+import type { VaultSessionStorage } from "@stay-key/core";
 
 const SESSION_KEY = "stay-key.unlocked-session";
 
-export type UnlockedSessionRecord = {
-  dekRaw: string;
-  lastActivityAt: number;
+function unlockTime(record: unknown): number | undefined {
+  if (
+    typeof record === "object" &&
+    record !== null &&
+    "unlockedAt" in record &&
+    typeof record.unlockedAt === "number" &&
+    Number.isFinite(record.unlockedAt)
+  ) {
+    return record.unlockedAt;
+  }
+  return undefined;
+}
+
+export const chromeSessionStorage: VaultSessionStorage = {
+  runExclusive: (action) => navigator.locks.request(SESSION_KEY, action),
+  async read() {
+    const result = await chrome.storage.session.get(SESSION_KEY);
+    const record = result[SESSION_KEY];
+    if (record === undefined) {
+      return undefined;
+    }
+    if (
+      typeof record === "object" &&
+      record !== null &&
+      "dekRaw" in record &&
+      typeof record.dekRaw === "string" &&
+      "lastActivityAt" in record &&
+      typeof record.lastActivityAt === "number" &&
+      Number.isFinite(record.lastActivityAt)
+    ) {
+      return {
+        dekRaw: record.dekRaw,
+        lastActivityAt: record.lastActivityAt,
+        unlockedAt: unlockTime(record),
+        sessionId:
+          "sessionId" in record && typeof record.sessionId === "string"
+            ? record.sessionId
+            : undefined,
+      };
+    }
+    console.warn("Discarding an invalid unlocked vault session.");
+    await chrome.storage.session.remove(SESSION_KEY);
+    return undefined;
+  },
+  async write(record) {
+    await chrome.storage.session.set({ [SESSION_KEY]: record });
+  },
+  async clear() {
+    await chrome.storage.session.remove(SESSION_KEY);
+  },
 };
 
-export async function readUnlockedSession(): Promise<UnlockedSessionRecord | undefined> {
-  const result = await chrome.storage.session.get(SESSION_KEY);
-  const value = result[SESSION_KEY];
-  if (!value) {
-    return undefined;
-  }
-  return value as UnlockedSessionRecord;
+export const chromeVaultSession = createVaultSession(chromeSessionStorage, readPersistedVault);
+
+export function watchChromeSessionRemoval(
+  onRemoval: (unlockedAt: number | undefined) => void,
+): () => void {
+  const listener = (changes: Record<string, chrome.storage.StorageChange>) => {
+    const change = changes[SESSION_KEY];
+    if (change?.oldValue !== undefined && change.newValue === undefined) {
+      onRemoval(unlockTime(change.oldValue));
+    }
+  };
+  chrome.storage.session.onChanged.addListener(listener);
+  return () => {
+    chrome.storage.session.onChanged.removeListener(listener);
+  };
 }
 
-export async function writeUnlockedSession(record: UnlockedSessionRecord): Promise<void> {
-  await chrome.storage.session.set({ [SESSION_KEY]: record });
-}
-
-export async function clearUnlockedSession(): Promise<void> {
-  await chrome.storage.session.remove(SESSION_KEY);
-}
-
-export async function touchUnlockedSessionActivity(at = Date.now()): Promise<void> {
-  const existing = await readUnlockedSession();
-  if (!existing) {
-    return;
-  }
-  await writeUnlockedSession({ ...existing, lastActivityAt: at });
-}
-
-export async function exportDekRaw(dek: CryptoKey): Promise<string> {
-  const raw = new Uint8Array(await crypto.subtle.exportKey("raw", dek));
-  return toBase64(raw);
-}
-
-export async function importDekRaw(dekRaw: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
-    "raw",
-    fromBase64(dekRaw).buffer as ArrayBuffer,
-    { name: "AES-GCM", length: AES_KEY_BITS },
-    false,
-    ["encrypt", "decrypt"],
-  );
+export function watchChromeSystemLock(onLock: () => void): () => void {
+  const listener = (state: "active" | "idle" | "locked") => {
+    if (state === "locked") {
+      onLock();
+    }
+  };
+  chrome.idle.onStateChanged.addListener(listener);
+  return () => {
+    chrome.idle.onStateChanged.removeListener(listener);
+  };
 }

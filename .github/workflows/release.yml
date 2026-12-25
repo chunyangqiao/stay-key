@@ -13,8 +13,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
+  prepare:
     runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.decision.outputs.release }}
+      version: ${{ steps.decision.outputs.version }}
+      ref: ${{ steps.release-ref.outputs.ref || github.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -26,21 +30,8 @@ jobs:
           git fetch origin "${GITHUB_REF_NAME}"
           git checkout -B "${GITHUB_REF_NAME}" "origin/${GITHUB_REF_NAME}"
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v6
-        with:
-          version: 12.15.0
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-        env:
-          HUSKY: "0"
+      - name: Setup Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
 
       - name: Detect pending changesets
         id: changesets
@@ -78,9 +69,26 @@ jobs:
           fi
           echo "release=true" >> "$GITHUB_OUTPUT"
 
-      - name: Build and pack
-        if: steps.changesets.outputs.pending == 'true' || steps.retry.outputs.release == 'true'
-        run: pnpm build
+      - name: Decide whether to release
+        id: decision
+        run: |
+          release=false
+          if [ "${{ steps.changesets.outputs.pending }}" = "true" ] || [ "${{ steps.retry.outputs.release }}" = "true" ]; then
+            release=true
+          fi
+          version="$(node -p "require('./package.json').version")"
+          echo "release=${release}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify release candidate
+        if: steps.decision.outputs.release == 'true'
+        run: |
+          pnpm check:workspace
+          pnpm check:actions
+          pnpm check:version
+          pnpm lint
+          pnpm typecheck
+          pnpm test
 
       - name: Commit the version bump
         if: steps.changesets.outputs.pending == 'true'
@@ -89,21 +97,147 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add package.json CHANGELOG.md .changeset apps/*/package.json apps/*/CHANGELOG.md
+          git add -u -- package.json CHANGELOG.md .changeset apps packages
+          if git diff --cached --quiet; then
+            echo "The version bump produced no committed changes."
+            exit 1
+          fi
           git commit -m "chore: version packages"
           git push origin "HEAD:${GITHUB_REF_NAME}"
 
+      - name: Record release ref
+        id: release-ref
+        if: steps.decision.outputs.release == 'true'
+        run: echo "ref=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  extension:
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release ref
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - name: Setup Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Build Extension ZIP
+        run: pnpm --filter @stay-key/extension build
+
+      - name: Upload Extension artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-${{ needs.prepare.outputs.version }}
+          path: release/stay-key-${{ needs.prepare.outputs.version }}.zip
+          if-no-files-found: error
+
+  desktop-macos:
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: macos-latest
+    steps:
+      - name: Checkout release ref
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - name: Setup Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Import signing identity and store notarization credentials
+        env:
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          : "${MACOS_CERTIFICATE_BASE64:?Missing MACOS_CERTIFICATE_BASE64}"
+          : "${MACOS_CERTIFICATE_PASSWORD:?Missing MACOS_CERTIFICATE_PASSWORD}"
+          : "${APPLE_ID:?Missing APPLE_ID}"
+          : "${APPLE_APP_SPECIFIC_PASSWORD:?Missing APPLE_APP_SPECIFIC_PASSWORD}"
+          : "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}"
+          certificate="${RUNNER_TEMP}/stay-key-developer-id.p12"
+          keychain="${RUNNER_TEMP}/stay-key-release.keychain-db"
+          keychain_password="$(openssl rand -hex 32)"
+          printf '%s' "$MACOS_CERTIFICATE_BASE64" | openssl base64 -d -A > "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security list-keychain -d user -s "$keychain" login.keychain-db
+          xcrun notarytool store-credentials stay-key-release \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --keychain "$keychain"
+          echo "MACOS_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+
+      - name: Build signed and notarized Desktop artifacts
+        env:
+          STAY_KEY_RELEASE: "true"
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          MACOS_NOTARY_PROFILE: stay-key-release
+        run: pnpm --filter @stay-key/desktop make --platform darwin --arch universal
+
+      - name: Locate packaged macOS app
+        id: macos-app
+        run: |
+          set -euo pipefail
+          app_path="$(find apps/desktop/out -type d -name 'Stay Key.app' -print -quit)"
+          if [ -z "$app_path" ]; then
+            echo "Missing packaged Stay Key.app"
+            exit 1
+          fi
+          echo "app-path=$app_path" >> "$GITHUB_OUTPUT"
+
+      - name: Verify macOS signature, notarization, and version
+        uses: ./.github/actions/verify-macos-app
+        with:
+          app-path: ${{ steps.macos-app.outputs.app-path }}
+          expected-version: ${{ needs.prepare.outputs.version }}
+
+      - name: Verify and collect macOS artifacts
+        env:
+          STAY_KEY_RELEASE: "true"
+        run: |
+          node scripts/check-desktop-assets.mjs
+          node scripts/collect-desktop-artifacts.mjs darwin
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos-${{ needs.prepare.outputs.version }}
+          path: release/stay-key-desktop-macos-${{ needs.prepare.outputs.version }}.*
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, extension, desktop-macos]
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release ref
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Verify complete release artifact set
+        run: node scripts/check-release-artifacts.mjs "${{ needs.prepare.outputs.version }}"
+
       - name: Publish GitHub Release
-        if: steps.changesets.outputs.pending == 'true' || steps.retry.outputs.release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="$(node -p "require('./package.json').version")"
-          archive="release/stay-key-${version}.zip"
-          if [ ! -f "$archive" ]; then
-            echo "Missing ${archive}"
-            exit 1
-          fi
+          version="${{ needs.prepare.outputs.version }}"
           notes="${RUNNER_TEMP}/release-notes.md"
           awk '
             BEGIN { printing = 0 }
@@ -119,8 +253,7 @@ jobs:
             echo "Changelog section is empty"
             exit 1
           fi
-          target="$(git rev-parse HEAD)"
-          gh release create "v${version}" "$archive" \
+          gh release create "v${version}" release/stay-key-* \
             --title "v${version}" \
             --notes-file "$notes" \
-            --target "$target"
+            --target "${{ needs.prepare.outputs.ref }}"

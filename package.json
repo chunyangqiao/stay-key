@@ -4,14 +4,23 @@
   "description": "Save accounts, passwords, and other secrets on this computer. Generate strong random passwords when you need one",
   "private": true,
   "scripts": {
-    "dev": "pnpm --filter @stay-key/extension dev",
-    "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck",
-    "lint": "pnpm -r lint",
-    "lint:fix": "pnpm -r lint:fix",
-    "fmt": "pnpm -r fmt",
-    "fmt:check": "pnpm -r fmt:check",
-    "test": "pnpm -r test",
+    "dev": "node scripts/check-node-version.mjs && pnpm --filter @stay-key/extension dev",
+    "dev:desktop": "node scripts/check-node-version.mjs && pnpm --filter @stay-key/desktop dev",
+    "build": "node scripts/check-node-version.mjs && pnpm check:version && pnpm -r build",
+    "typecheck": "pnpm check:version && pnpm -r typecheck",
+    "check:workspace": "node scripts/check-workspace-packages.mjs",
+    "check:actions": "node scripts/check-github-actions.mjs",
+    "check:version": "node scripts/check-product-version.mjs",
+    "check:release": "node scripts/check-release-artifacts.mjs",
+    "read:desktop-version": "node scripts/read-packaged-app-version.mjs",
+    "lint": "oxlint --deny-warnings scripts && oxfmt --check scripts && pnpm -r lint",
+    "lint:fix": "oxlint --fix scripts && oxfmt --write scripts && pnpm -r lint:fix",
+    "fmt": "oxfmt --write scripts && pnpm -r fmt",
+    "fmt:check": "oxfmt --check scripts && pnpm -r fmt:check",
+    "test": "node scripts/check-node-version.mjs && node scripts/run-script-tests.mjs && pnpm -r test",
+    "test:extension:browser": "node scripts/check-node-version.mjs && node scripts/test-extension-browser.mjs",
+    "test:clients:smoke": "node scripts/check-node-version.mjs && node scripts/test-dual-client.mjs",
+    "preinstall": "node scripts/check-node-version.mjs",
     "prepare": "husky"
   },
   "keywords": [
@@ -27,15 +36,30 @@
   "author": "Joe <chunyangqiao91@gmail.com>",
   "license": "MIT",
   "packageManager": "pnpm@12.15.0",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "type": "module",
   "devDependencies": {
     "@changesets/cli": "^3.0.3",
+    "@electron/asar": "^4.3.4",
+    "actionlint": "^2.0.6",
+    "agent-browser": "^0.45.0",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.0",
     "oxfmt": "^0.74.0",
-    "oxlint": "^1.89.0"
+    "oxlint": "^1.89.0",
+    "@stay-key/protocol": "workspace:*",
+    "ws": "^8.23.1"
   },
   "lint-staged": {
+    "scripts/**/*.{js,mjs,cjs}": [
+      "oxlint --fix",
+      "oxfmt --write"
+    ],
+    ".github/workflows/*.yml": [
+      "pnpm check:actions"
+    ],
     "{apps,packages}/*/{src,tests}/**/*.{js,jsx,ts,tsx,mjs,cjs}": [
       "oxlint --fix",
       "oxfmt --write"

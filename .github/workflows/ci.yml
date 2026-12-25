@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node and pnpm
+        uses: ./.github/actions/setup-node-pnpm
+
+      - name: Check GitHub Actions
+        run: pnpm check:actions
+
+      - name: Check workspace packages
+        run: pnpm check:workspace
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Extension browser smoke
+        run: pnpm test:extension:browser --headless
+        continue-on-error: true
+        timeout-minutes: 5
+
+      - name: Build
+        run: pnpm build
+
+      - name: Install isolated desktop smoke dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dbus-daemon gnome-keyring libglib2.0-bin xauth xclip xdotool xvfb
+
+      - name: Packaged Desktop and Chrome smoke
+        run: pnpm test:clients:smoke
+        continue-on-error: true
+        timeout-minutes: 8

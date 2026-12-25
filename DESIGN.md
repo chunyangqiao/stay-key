@@ -231,7 +231,7 @@ Stay Key 给同一个人用：在这台电脑上保存账号、密码和其他�
 
 ## Colors
 
-颜色写在 `apps/extension/src/index.css`，用 HEX。带透明度的深色边框和输入框边线用八位 HEX。下面的对比按这些 HEX 用相对亮度公式算出，不是整页符合性结论。正文目标是 4.5:1，大字是 3:1。同一屏只有一个 primary 操作。成功和警告没有颜色角色，提示靠图标和文案。
+颜色写在 `packages/ui/src/styles.css`，用 HEX。带透明度的深色边框和输入框边线用八位 HEX。下面的对比按这些 HEX 用相对亮度公式算出，不是整页符合性结论。正文目标是 4.5:1，大字是 3:1。同一屏只有一个 primary 操作。成功和警告没有颜色角色，提示靠图标和文案。
 
 - **background** (#ffffff): 页面底。侧栏正文放在这层上面。
 - **foreground** (#0a0a0a): 正文和标题。在 background 上约 19.80:1。
@@ -312,7 +312,7 @@ Stay Key 给同一个人用：在这台电脑上保存账号、密码和其他�
 - **Buttons:** primary 填充 primary，文字 primary-foreground，悬停把 primary 降到 80%（#1aabb8cc）。secondary 悬停在浅色是 #e7e7e7，在深色是 #2f2f2f，由 secondary 与 foreground 在 OKLCH 里按 5% 混合得到。destructive 用 destructive 的 10% 作为底、destructive 作为字。默认高 2rem，左右内边距 0.625rem，圆角 lg。xs、sm、lg 的高度是 1.5rem、1.75rem、2.25rem，圆角仍是 lg。图标按钮是正方形，默认边长 2rem。
 - **Inputs:** 浅色填充透明，文字 foreground，边线 input，占位符 muted-foreground。圆角 lg，高 2rem，左右内边距 0.625rem。焦点环是实色 2px、不渐入，画在边线内侧。无效时边线和焦点环改用 destructive。深色填充是 input 的 30%。
 - **分段控件:** 轨道用 secondary，选中块用 segment-thumb。
-- **主密码:** 六个分开的输入框，焦点环逐格绘制，不把整组画成一圈。
+- **PIN 码:** 六个分开的输入框，焦点环逐格绘制，不把整组画成一圈。
 - **Badge:** 默认用 primary 和 primary-foreground，高 1.25rem，圆角 4xl，字号 label-sm。
 - **Alert:** 默认用 card。destructive 变体仍用 card 作底，标题和说明改用 destructive，并配图标或句子。
 - **Card:** 表面 card，文字 card-foreground，圆角 xl，内边距 1rem。小卡片内边距 0.75rem。标题用 card-title，说明用 body-sm 和 muted-foreground。

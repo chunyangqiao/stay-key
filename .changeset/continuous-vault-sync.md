@@ -1,0 +1,5 @@
+---
+"stay-key": patch
+---
+
+Deliver continuous two-way vault sync between Desktop and the Extension. Desktop commits every local vault write through the envelope storage, bumping the sync revision and broadcasting to all paired clients; PIN and recovery changes explicitly bump the authentication revision. Both clients apply remotely committed envelopes to an already-unlocked session without asking for the PIN again, and an authentication-revision increase clears the other clients' unlocked sessions. Extension writes (entries, import results, shared security settings, PIN/recovery changes) submit a version-matched encrypted snapshot over the authenticated local service, fail explicitly on a version conflict after refreshing the latest state, and pull the latest envelope after reconnecting. Display preferences such as username masking stay client-local on both sides and never enter the synced vault. Real HTTP/WebSocket integration tests observe connection, commit, broadcast, conflict refresh, authentication invalidation, and reconnect-latest on both clients.

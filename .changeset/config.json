@@ -5,7 +5,12 @@
   "fixed": [
     [
       "stay-key",
-      "@stay-key/extension"
+      "@stay-key/core",
+      "@stay-key/ui",
+      "@stay-key/protocol",
+      "@stay-key/assets",
+      "@stay-key/extension",
+      "@stay-key/desktop"
     ]
   ],
   "linked": [],
