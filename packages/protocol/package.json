@@ -1,6 +1,6 @@
 {
   "name": "@stay-key/protocol",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Versioned sync envelope contract and protocol errors for Stay Key",
   "private": true,
   "type": "module",

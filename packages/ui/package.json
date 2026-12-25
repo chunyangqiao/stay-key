@@ -1,6 +1,6 @@
 {
   "name": "@stay-key/ui",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Platform-independent Stay Key business UI and client contract",
   "private": true,
   "type": "module",

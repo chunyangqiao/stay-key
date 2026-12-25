@@ -1,6 +1,6 @@
 {
   "name": "@stay-key/core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Platform-independent vault format, encryption, and vault operations for Stay Key",
   "private": true,
   "type": "module",
